@@ -1,0 +1,22 @@
+# Build results
+bin/
+obj/
+[Bb]in/
+[Oo]bj/
+TestResults/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+.vs/
+.vscode/
+.idea/
+*.nupkg
+*.snupkg
+
+# Archived local notes / reports
+deprecated/
+
+# OS files
+.DS_Store
+Thumbs.db

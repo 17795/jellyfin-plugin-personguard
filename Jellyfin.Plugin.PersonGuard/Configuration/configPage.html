@@ -1,0 +1,809 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>PersonGuard</title>
+</head>
+<body>
+<div id="PersonGuardConfigPage" data-role="page" class="page type-interior pluginConfigurationPage" data-require="emby-input,emby-button,emby-checkbox,emby-textarea">
+    <div data-role="content">
+        <div class="content-primary">
+            <form id="PersonGuardConfigForm">
+                <div class="sectionTitleContainer flex align-items-center" style="justify-content: space-between; gap: 1em;">
+                    <h2 class="sectionTitle" data-i18n="pageTitle">PersonGuard - Person Metadata Guard &amp; Repair</h2>
+                    <button id="btnToggleLang" is="emby-button" type="button" class="raised emby-button" style="margin: 0; padding: 0.4em 0.9em;">
+                        <span id="lblToggleLang">中文</span>
+                    </button>
+                </div>
+
+                <div class="verticalSection">
+                    <h3 data-i18n="sec1Title">1. Auto-Protection Settings</h3>
+
+                    <div class="checkboxContainer checkboxContainer-withDescription">
+                        <label class="emby-checkbox-label">
+                            <input id="chkEnableAutoGuard" type="checkbox" is="emby-checkbox" />
+                            <span data-i18n="lblEnableAutoGuard">Enable Real-Time Overwrite Guard</span>
+                        </label>
+                        <div class="fieldDescription" data-i18n="descEnableAutoGuard">Monitors metadata updates in real time and restores protected people to their original folder name if overwritten by another scraper.</div>
+                    </div>
+
+                    <div class="checkboxContainer checkboxContainer-withDescription">
+                        <label class="emby-checkbox-label">
+                            <input id="chkAutoLock" type="checkbox" is="emby-checkbox" />
+                            <span data-i18n="lblAutoLock">Auto-Lock Protected Person Names</span>
+                        </label>
+                        <div class="fieldDescription" data-i18n="descAutoLock">Automatically locks the Name field on protected people so subsequent metadata refreshes cannot overwrite it.</div>
+                    </div>
+
+                    <div class="checkboxContainer checkboxContainer-withDescription">
+                        <label class="emby-checkbox-label">
+                            <input id="chkAutoRemap" type="checkbox" is="emby-checkbox" />
+                            <span data-i18n="lblAutoRemap">Auto-Remap Cast on Media Import / Update</span>
+                        </label>
+                        <div class="fieldDescription" data-i18n="descAutoRemap">Applies the "Cast Remap Rules" below automatically whenever a media item is added or updated.</div>
+                    </div>
+
+                    <div class="checkboxContainer checkboxContainer-withDescription">
+                        <label class="emby-checkbox-label">
+                            <input id="chkDeleteEmptyRemapped" type="checkbox" is="emby-checkbox" />
+                            <span data-i18n="lblDeleteEmptyRemapped">Auto-Delete Empty Remapped Source People</span>
+                        </label>
+                        <div class="fieldDescription" data-i18n="descDeleteEmptyRemapped">After auto-remapping cast (and during scheduled audits), deletes the rule's source Person entry if no media items remain linked to it.</div>
+                    </div>
+
+                    <div class="inputContainer">
+                        <label class="inputLabel inputLabelUnfocused" for="txtProtectedProviders" data-i18n="lblProviders">Protected Metadata Providers (one per line, case-insensitive)</label>
+                        <textarea id="txtProtectedProviders" is="emby-textarea" rows="3" class="emby-textarea" style="width: 100%;" data-i18n-placeholder="phProviders" placeholder="ProviderA&#10;ProviderB"></textarea>
+                        <div class="fieldDescription" data-i18n="descProviders">Any person carrying at least one of these external provider IDs is protected, even if other scraper IDs are also present.</div>
+                    </div>
+
+                    <div class="inputContainer">
+                        <label class="inputLabel inputLabelUnfocused" for="txtProtectedPrefixes" data-i18n="lblPrefixes">Protected Library Path Prefixes (one per line)</label>
+                        <textarea id="txtProtectedPrefixes" is="emby-textarea" rows="3" class="emby-textarea" style="width: 100%;" data-i18n-placeholder="phPrefixes" placeholder="/media/library-a/&#10;/media/library-b/"></textarea>
+                        <div class="fieldDescription" data-i18n="descPrefixes">People linked to media items under any listed path prefix are protected (matched cleanly on folder boundaries; use paths as seen inside Jellyfin).</div>
+                    </div>
+
+                    <div class="inputContainer">
+                        <label class="inputLabel inputLabelUnfocused" for="txtNameMappingRules" data-i18n="lblNameRules">Person Name Restoration Rules (SourceName => TargetName, one per line)</label>
+                        <textarea id="txtNameMappingRules" is="emby-textarea" rows="3" class="emby-textarea" style="width: 100%;" data-i18n-placeholder="phNameRules" placeholder="WrongName => OriginalName"></textarea>
+                        <div class="fieldDescription" data-i18n="descNameRules">Used only when restoring a person's own display name (e.g., fixing full-width/half-width characters or punctuation). Does not affect media cast remapping.</div>
+                    </div>
+
+                    <div class="inputContainer">
+                        <label class="inputLabel inputLabelUnfocused" for="txtMergeRemapRules" data-i18n="lblMergeRules">Cast Remap Rules (SourceName => TargetName, one per line)</label>
+                        <textarea id="txtMergeRemapRules" is="emby-textarea" rows="3" class="emby-textarea" style="width: 100%;" data-i18n-placeholder="phMergeRules" placeholder="OldAlias => CanonicalName"></textarea>
+                        <div class="fieldDescription" data-i18n="descMergeRules">Automatically replaces an old/alias name with the canonical name in media cast lists during import or update. Rules saved from Merge / Replace appear here.</div>
+                    </div>
+
+                    <div id="configError" style="margin-bottom: 1em; color: #ef5350; font-weight: bold;"></div>
+
+                    <div>
+                        <button is="emby-button" type="submit" class="raised button-submit block emby-button">
+                            <span data-i18n="btnSave">Save Settings</span>
+                        </button>
+                    </div>
+                </div>
+            </form>
+
+            <hr style="margin: 2em 0; border-color: rgba(255,255,255,0.1);" />
+
+            <div class="verticalSection">
+                <h3 data-i18n="sec2Title">2. Mismatch Diagnostics &amp; Repair</h3>
+                <p class="fieldDescription" data-i18n="descSec2">Compares each person's display name against their metadata folder name (automatically ignores safe filesystem sanitization such as trailing dots or quotes). Unprotected library entries are skipped by batch repair by default.</p>
+                <div class="checkboxContainer" style="margin-bottom: 0.75em;">
+                    <label class="emby-checkbox-label">
+                        <input id="chkFilterProtected" type="checkbox" is="emby-checkbox" checked />
+                        <span data-i18n="lblFilterProtected">Show protected people only (recommended to avoid modifying regular libraries)</span>
+                    </label>
+                </div>
+                <div style="display: flex; gap: 1em; flex-wrap: wrap; margin-bottom: 1em;">
+                    <button id="btnScanMismatches" is="emby-button" type="button" class="raised button-submit emby-button">
+                        <span data-i18n="btnScan">Scan Mismatches</span>
+                    </button>
+                    <button id="btnRepairSelected" is="emby-button" type="button" class="raised emby-button">
+                        <span data-i18n="btnRepairSelected">Repair Selected</span>
+                    </button>
+                    <button id="btnRepairAll" is="emby-button" type="button" class="raised emby-button" style="background-color: #c62828; color: #fff;">
+                        <span data-i18n="btnRepairAll">Repair All Protected</span>
+                    </button>
+                    <button id="btnScanUnlinked" is="emby-button" type="button" class="raised emby-button">
+                        <span data-i18n="btnScanUnlinked">Scan Unlinked Cast (Missing in UI)</span>
+                    </button>
+                </div>
+                <div id="scanStatus" style="margin-bottom: 1em; font-weight: bold;"></div>
+                <div id="mismatchResults"></div>
+                <div id="unlinkedResults" style="margin-top: 1.5em;"></div>
+            </div>
+
+            <hr style="margin: 2em 0; border-color: rgba(255,255,255,0.1);" />
+
+            <div class="verticalSection">
+                <h3 data-i18n="sec3Title">3. Merge / Replace Person (Remap Media Credits)</h3>
+                <p class="fieldDescription" data-i18n="descSec3">Reassigns all media items from the source name to the target name and updates local .nfo files (when enabled in library settings).</p>
+                <div class="inputContainer">
+                    <label class="inputLabel inputLabelUnfocused" for="txtMergeSource" data-i18n="lblMergeSource">Source Name</label>
+                    <input id="txtMergeSource" type="text" is="emby-input" class="emby-input" />
+                </div>
+                <div class="inputContainer">
+                    <label class="inputLabel inputLabelUnfocused" for="txtMergeTarget" data-i18n="lblMergeTarget">Target Name</label>
+                    <input id="txtMergeTarget" type="text" is="emby-input" class="emby-input" />
+                </div>
+                <div class="checkboxContainer">
+                    <label class="emby-checkbox-label">
+                        <input id="chkMergeDeleteSource" type="checkbox" is="emby-checkbox" />
+                        <span data-i18n="lblMergeDelete">Delete source person entry if no media items remain linked</span>
+                    </label>
+                </div>
+                <div class="checkboxContainer">
+                    <label class="emby-checkbox-label">
+                        <input id="chkMergeSaveRule" type="checkbox" is="emby-checkbox" />
+                        <span data-i18n="lblMergeSave">Save as persistent Cast Remap Rule for future imports</span>
+                    </label>
+                </div>
+                <div style="display: flex; gap: 1em; flex-wrap: wrap; margin-bottom: 1em;">
+                    <button id="btnPreviewMerge" is="emby-button" type="button" class="raised emby-button">
+                        <span data-i18n="btnPreviewMerge">Preview Affected Items</span>
+                    </button>
+                    <button id="btnExecuteMerge" is="emby-button" type="button" class="raised button-submit emby-button">
+                        <span data-i18n="btnExecuteMerge">Execute Merge / Replace</span>
+                    </button>
+                </div>
+                <div id="mergeStatus" style="margin-bottom: 1em; font-weight: bold;"></div>
+                <div id="mergePreviewResults"></div>
+            </div>
+        </div>
+    </div>
+
+    <script type="text/javascript">
+        (function () {
+            var pluginId = 'a7f3c9e2-4b18-4d6a-9f21-8c3e5d7b9a10';
+            var page = document.querySelector('#PersonGuardConfigPage');
+            var lastScanItems = null;
+            var lastUnlinkedItems = null;
+            var lastPreviewRes = null;
+
+            var I18N = {
+                en: {
+                    pageTitle: 'PersonGuard - Person Metadata Guard & Repair',
+                    toggleLabel: '中文',
+                    sec1Title: '1. Auto-Protection Settings',
+                    lblEnableAutoGuard: 'Enable Real-Time Overwrite Guard',
+                    descEnableAutoGuard: 'Monitors metadata updates in real time and restores protected people to their original folder name if overwritten by another scraper.',
+                    lblAutoLock: 'Auto-Lock Protected Person Names',
+                    descAutoLock: 'Automatically locks the Name field on protected people so subsequent metadata refreshes cannot overwrite it.',
+                    lblAutoRemap: 'Auto-Remap Cast on Media Import / Update',
+                    descAutoRemap: 'Applies the "Cast Remap Rules" below automatically whenever a media item is added or updated.',
+                    lblDeleteEmptyRemapped: 'Auto-Delete Empty Remapped Source People',
+                    descDeleteEmptyRemapped: 'After auto-remapping cast (and during scheduled audits), deletes the rule\'s source Person entry if no media items remain linked to it.',
+                    lblProviders: 'Protected Metadata Providers (one per line, case-insensitive)',
+                    phProviders: 'ProviderA\nProviderB',
+                    descProviders: 'Any person carrying at least one of these external provider IDs is protected, even if other scraper IDs are also present.',
+                    lblPrefixes: 'Protected Library Path Prefixes (one per line)',
+                    phPrefixes: '/media/library-a/\n/media/library-b/',
+                    descPrefixes: 'People linked to media items under any listed path prefix are protected (matched cleanly on folder boundaries; use paths as seen inside Jellyfin).',
+                    lblNameRules: 'Person Name Restoration Rules (SourceName => TargetName, one per line)',
+                    phNameRules: 'WrongName => OriginalName',
+                    descNameRules: 'Used only when restoring a person\'s own display name (e.g., fixing full-width/half-width characters or punctuation). Does not affect media cast remapping.',
+                    lblMergeRules: 'Cast Remap Rules (SourceName => TargetName, one per line)',
+                    phMergeRules: 'OldAlias => CanonicalName',
+                    descMergeRules: 'Automatically replaces an old/alias name with the canonical name in media cast lists during import or update. Rules saved from Merge / Replace appear here.',
+                    btnSave: 'Save Settings',
+                    sec2Title: '2. Mismatch Diagnostics & Repair',
+                    descSec2: 'Compares each person\'s display name against their metadata folder name (automatically ignores safe filesystem sanitization such as trailing dots or quotes). Unprotected library entries are skipped by batch repair by default.',
+                    lblFilterProtected: 'Show protected people only (recommended to avoid modifying regular libraries)',
+                    btnScan: 'Scan Mismatches',
+                    btnRepairSelected: 'Repair Selected',
+                    btnRepairAll: 'Repair All Protected',
+                    btnScanUnlinked: 'Scan Unlinked Cast (Missing in UI)',
+                    sec3Title: '3. Merge / Replace Person (Remap Media Credits)',
+                    descSec3: 'Reassigns all media items from the source name to the target name and updates local .nfo files (when enabled in library settings).',
+                    lblMergeSource: 'Source Name',
+                    lblMergeTarget: 'Target Name',
+                    lblMergeDelete: 'Delete source person entry if no media items remain linked',
+                    lblMergeSave: 'Save as persistent Cast Remap Rule for future imports',
+                    btnPreviewMerge: 'Preview Affected Items',
+                    btnExecuteMerge: 'Execute Merge / Replace',
+                    errMissingSep: '{label} line {line} is missing "=>": {text}',
+                    errEmptyRule: '{label} line {line} has an empty source or target name.',
+                    errSelfRule: '{label} line {line} has identical source and target names.',
+                    errUnknown: 'Unknown error',
+                    errHttp: 'HTTP {status}',
+                    errGeneric: 'Request failed. Check browser console or Jellyfin logs.',
+                    errLoadConfig: 'Failed to load settings: ',
+                    errSaveConfig: 'Failed to save settings: ',
+                    errScan: 'Scan failed: ',
+                    errRepair: 'Repair failed: ',
+                    errRepairSelected: 'Repair selected failed: ',
+                    errRepairAll: 'Batch repair failed: ',
+                    errScanUnlinked: 'Unlinked cast scan failed: ',
+                    errPreview: 'Preview failed: ',
+                    errMerge: 'Merge failed: ',
+                    scanSummary: 'Found {total} mismatch(es) ({visible} shown).',
+                    noMismatch: 'No mismatched people found under the current filter.',
+                    colCurrentName: 'Current Name',
+                    colFolderName: 'Folder Name',
+                    colTargetName: 'Target Name',
+                    colLinkedItems: 'Linked Items',
+                    colUnlinkedItems: 'Unlinked Folder Items',
+                    colStatus: 'Status / Providers',
+                    colAction: 'Action',
+                    badgeProtected: 'Protected',
+                    badgeUnprotected: 'Standard',
+                    badgeLocked: 'Locked',
+                    btnRowRepair: 'Repair',
+                    singleRepaired: 'Repaired successfully',
+                    singleNoChange: 'No changes needed',
+                    batchSummary: 'Batch repair finished: {repaired} repaired',
+                    batchNoChange: ', {count} unchanged',
+                    batchSkipped: ', {count} standard skipped',
+                    batchConflict: ', {count} conflict(s) ({details})',
+                    selectAtLeastOne: 'Select at least one row to repair.',
+                    confirmRepairSelected: 'Repair the {count} selected person(s) and lock their Name field?',
+                    confirmRepairAll: 'Repair all protected mismatched people and lock their Name field? (Standard library entries will not be modified.)',
+                    noUnlinked: 'No unlinked cast names missing a Person entry were found.',
+                    unlinkedHeading: 'Unlinked Cast Names ({count})',
+                    unlinkedItemFormat: '{count} item(s) — Examples: {samples}',
+                    mergeNeedNames: 'Enter both source and target names.',
+                    mergeSameNames: 'Source and target names cannot be identical.',
+                    mergePreviewSummary: 'Preview: {count} media item(s) will be updated.',
+                    mergeMoreItems: '... and {count} more item(s)',
+                    confirmMerge: 'Merge / replace "{src}" with "{dst}"?',
+                    mergeDone: 'Merge complete: updated {count} item(s)',
+                    mergeDeletedSource: ', deleted empty source entry',
+                    mergeSavedRule: ', saved remap rule'
+                },
+                zh: {
+                    pageTitle: 'PersonGuard - 演员元数据防护与修复',
+                    toggleLabel: 'English',
+                    sec1Title: '1. 自动防护设置',
+                    lblEnableAutoGuard: '启用实时防覆盖监听',
+                    descEnableAutoGuard: '实时监听元数据变更，当受保护人物的名称被其他刮削器改写时，自动还原为原始目录名称。',
+                    lblAutoLock: '自动锁定受保护人物的名称字段',
+                    descAutoLock: '自动锁定受保护人物的“名称”字段，防止后续刷新元数据时再次被覆盖。',
+                    lblAutoRemap: '媒体入库 / 更新时自动重映射演职员',
+                    descAutoRemap: '当影片或剧集添加或更新时，自动按下方“演职员重映射规则”替换列表中的名称。',
+                    lblDeleteEmptyRemapped: '自动清理重映射后为空的源人物条目',
+                    descDeleteEmptyRemapped: '自动重映射演职员后（以及定时巡检时），若规则中的源人物已无任何关联媒体，则自动删除该空人物条目。',
+                    lblProviders: '受保护元数据来源（每行一个，不区分大小写）',
+                    phProviders: 'ProviderA\nProviderB',
+                    descProviders: '只要人物外部 ID 包含其中任意一项（即使同时存在其他刮削源 ID），即纳入保护。',
+                    lblPrefixes: '受保护媒体库路径前缀（每行一个）',
+                    phPrefixes: '/media/library-a/\n/media/library-b/',
+                    descPrefixes: '关联影片路径命中任意前缀的人物将纳入保护（按目录边界精确匹配，请填写 Jellyfin 容器内看到的路径）。',
+                    lblNameRules: '人物名称恢复规则（仅用于修正人物自身名称，每行：源名称 => 目标名称）',
+                    phNameRules: 'WrongName => OriginalName',
+                    descNameRules: '仅在还原单个人物实体的显示名称时使用（如修正全半角或标点），不会用于媒体演职员合并。',
+                    lblMergeRules: '演职员重映射规则（用于媒体演职员列表替换，每行：源名称 => 目标名称）',
+                    phMergeRules: 'OldAlias => CanonicalName',
+                    descMergeRules: '新媒体入库或更新时自动把旧名称/别名替换为规范名称；下方“合并 / 替换”勾选保存的规则会写入此处。',
+                    btnSave: '保存设置',
+                    sec2Title: '2. 存量错位诊断与修复',
+                    descSec2: '对比人物当前显示名称与元数据目录名（自动排除末尾点号、引号等合法文件名清洗差异）；批量修复默认跳过未受保护的常规媒体库人物。',
+                    lblFilterProtected: '仅显示受保护人物（推荐，避免误改常规影视库译名）',
+                    btnScan: '扫描错位人物',
+                    btnRepairSelected: '修复所选',
+                    btnRepairAll: '一键修复受保护错位',
+                    btnScanUnlinked: '扫描未链接演职员（界面不显示）',
+                    sec3Title: '3. 人物合并 / 替换（重映射媒体关联）',
+                    descSec3: '将“源名称”名下的所有媒体关联重映射到“目标名称”，并在媒体库开启本地元数据时同步更新 .nfo 文件。',
+                    lblMergeSource: '源名称 (Source)',
+                    lblMergeTarget: '目标名称 (Target)',
+                    lblMergeDelete: '迁移后若源人物无关联媒体，则删除源人物条目',
+                    lblMergeSave: '保存为持久化演职员重映射规则（后续入库自动替换）',
+                    btnPreviewMerge: '预览影响范围',
+                    btnExecuteMerge: '执行合并 / 替换',
+                    errMissingSep: '{label} 第 {line} 行缺少 "=>" 分隔符：{text}',
+                    errEmptyRule: '{label} 第 {line} 行源名称或目标名称不能为空。',
+                    errSelfRule: '{label} 第 {line} 行源名称与目标名称相同（自环规则）。',
+                    errUnknown: '未知错误',
+                    errHttp: 'HTTP {status}',
+                    errGeneric: '请求失败，请查看浏览器控制台或 Jellyfin 日志。',
+                    errLoadConfig: '加载设置失败：',
+                    errSaveConfig: '保存设置失败：',
+                    errScan: '扫描失败：',
+                    errRepair: '修复失败：',
+                    errRepairSelected: '修复所选失败：',
+                    errRepairAll: '批量修复失败：',
+                    errScanUnlinked: '扫描未链接演职员失败：',
+                    errPreview: '预览失败：',
+                    errMerge: '合并失败：',
+                    scanSummary: '扫描共发现 {total} 个错位人物（当前筛选显示 {visible} 个）。',
+                    noMismatch: '当前筛选条件下未发现需要修复的错位人物。',
+                    colCurrentName: '当前名称',
+                    colFolderName: '目录名',
+                    colTargetName: '目标名称',
+                    colLinkedItems: '已关联媒体',
+                    colUnlinkedItems: '目录未链接媒体',
+                    colStatus: '状态 / 来源',
+                    colAction: '操作',
+                    badgeProtected: '受保护',
+                    badgeUnprotected: '常规库',
+                    badgeLocked: '已锁定',
+                    btnRowRepair: '修复',
+                    singleRepaired: '单条修复成功',
+                    singleNoChange: '无需变更',
+                    batchSummary: '批量修复完成：修复 {repaired} 条',
+                    batchNoChange: '，无变化 {count} 条',
+                    batchSkipped: '，已跳过常规库 {count} 条',
+                    batchConflict: '，重名冲突 {count} 条（{details}）',
+                    selectAtLeastOne: '请先勾选至少一条要修复的记录。',
+                    confirmRepairSelected: '确认修复所选的 {count} 条人物记录并锁定名称字段吗？',
+                    confirmRepairAll: '确认一键修复所有“受保护”的错位人物并锁定名称字段吗？（常规媒体库人物不会被修改）',
+                    noUnlinked: '未发现缺少独立人物条目的未链接演职员。',
+                    unlinkedHeading: '未链接演职员（共 {count} 个）',
+                    unlinkedItemFormat: '共 {count} 部 — 示例：{samples}',
+                    mergeNeedNames: '请填写源名称和目标名称。',
+                    mergeSameNames: '源名称和目标名称不能相同。',
+                    mergePreviewSummary: '预览：将影响 {count} 部媒体。',
+                    mergeMoreItems: '... 以及其余 {count} 部',
+                    confirmMerge: '确认将 "{src}" 合并/替换为 "{dst}" 吗？',
+                    mergeDone: '合并完成：已更新 {count} 部媒体',
+                    mergeDeletedSource: '，已删除空源人物',
+                    mergeSavedRule: '，已保存重映射规则'
+                }
+            };
+
+            function detectInitialLang() {
+                try {
+                    var saved = localStorage.getItem('pg_lang');
+                    if (saved === 'zh' || saved === 'en') return saved;
+                } catch (e) { }
+                var docLang = document.documentElement.lang || navigator.language || 'en';
+                return /^zh/i.test(docLang) ? 'zh' : 'en';
+            }
+
+            var currentLang = detectInitialLang();
+
+            function t(key, vars) {
+                var dict = I18N[currentLang] || I18N.en;
+                var str = dict[key] !== undefined ? dict[key] : (I18N.en[key] || key);
+                if (vars) {
+                    Object.keys(vars).forEach(function (k) {
+                        str = str.split('{' + k + '}').join(String(vars[k]));
+                    });
+                }
+                return str;
+            }
+
+            function applyI18n() {
+                page.querySelectorAll('[data-i18n]').forEach(function (el) {
+                    var key = el.getAttribute('data-i18n');
+                    el.textContent = t(key);
+                });
+                page.querySelectorAll('[data-i18n-placeholder]').forEach(function (el) {
+                    var key = el.getAttribute('data-i18n-placeholder');
+                    el.setAttribute('placeholder', t(key));
+                });
+                page.querySelector('#lblToggleLang').textContent = t('toggleLabel');
+                if (lastScanItems !== null) {
+                    renderMismatches(lastScanItems);
+                }
+                if (lastUnlinkedItems !== null) {
+                    renderUnlinked(lastUnlinkedItems);
+                }
+                if (lastPreviewRes !== null) {
+                    renderMergePreview(lastPreviewRes);
+                }
+            }
+
+            page.querySelector('#btnToggleLang').addEventListener('click', function () {
+                currentLang = currentLang === 'zh' ? 'en' : 'zh';
+                try { localStorage.setItem('pg_lang', currentLang); } catch (e) { }
+                applyI18n();
+            });
+
+            function pick(obj, camel, pascal) {
+                if (!obj) return undefined;
+                return obj[camel] !== undefined ? obj[camel] : obj[pascal];
+            }
+
+            function escapeHtml(str) {
+                return String(str || '')
+                    .replace(/&/g, '&amp;')
+                    .replace(/</g, '&lt;')
+                    .replace(/>/g, '&gt;')
+                    .replace(/"/g, '&quot;');
+            }
+
+            function splitLines(val) {
+                return (val || '')
+                    .split(/\r?\n/)
+                    .map(function (s) { return s.trim(); })
+                    .filter(function (s) { return s.length > 0; });
+            }
+
+            function parseRulesWithValidation(val, label) {
+                var rawLines = (val || '').split(/\r?\n/);
+                var rules = [];
+                var errors = [];
+                rawLines.forEach(function (raw, idx) {
+                    var line = raw.trim();
+                    if (!line) return;
+                    var sepIdx = line.indexOf('=>');
+                    if (sepIdx < 0) {
+                        errors.push(t('errMissingSep', { label: label, line: idx + 1, text: line }));
+                        return;
+                    }
+                    var src = line.slice(0, sepIdx).trim();
+                    var dst = line.slice(sepIdx + 2).trim();
+                    if (!src || !dst) {
+                        errors.push(t('errEmptyRule', { label: label, line: idx + 1 }));
+                        return;
+                    }
+                    if (src.toLowerCase() === dst.toLowerCase()) {
+                        errors.push(t('errSelfRule', { label: label, line: idx + 1 }));
+                        return;
+                    }
+                    rules.push({ SourceName: src, TargetName: dst });
+                });
+                return { rules: rules, errors: errors };
+            }
+
+            function formatRules(rules) {
+                return (rules || []).map(function (r) {
+                    return (pick(r, 'sourceName', 'SourceName') || '') + ' => ' + (pick(r, 'targetName', 'TargetName') || '');
+                }).join('\n');
+            }
+
+            function extractErrorMessage(err) {
+                if (!err) return t('errUnknown');
+                if (typeof err === 'string') return err;
+                if (err.responseJSON && err.responseJSON.message) return err.responseJSON.message;
+                if (err.status && err.statusText) return 'HTTP ' + err.status + ' ' + err.statusText;
+                if (typeof err.json === 'function') {
+                    return err.status ? t('errHttp', { status: err.status }) : t('errGeneric');
+                }
+                if (err.message) return err.message;
+                return t('errGeneric');
+            }
+
+            function handleAjaxError(err, targetSelector, prefixKey) {
+                Dashboard.hideLoadingMsg();
+                var target = page.querySelector(targetSelector);
+                var prefix = t(prefixKey);
+                if (err && typeof err.json === 'function') {
+                    err.json().then(function (body) {
+                        var msg = (body && (body.message || body.Message)) || extractErrorMessage(err);
+                        if (target) target.textContent = prefix + msg;
+                    }, function () {
+                        if (target) target.textContent = prefix + extractErrorMessage(err);
+                    });
+                    return;
+                }
+                if (target) target.textContent = prefix + extractErrorMessage(err);
+            }
+
+            function loadConfig() {
+                page.querySelector('#configError').textContent = '';
+                Dashboard.showLoadingMsg();
+                ApiClient.getPluginConfiguration(pluginId).then(function (config) {
+                    page.querySelector('#chkEnableAutoGuard').checked = pick(config, 'enableAutoGuard', 'EnableAutoGuard') !== false;
+                    page.querySelector('#chkAutoLock').checked = pick(config, 'autoLockProtectedPersons', 'AutoLockProtectedPersons') !== false;
+                    page.querySelector('#chkAutoRemap').checked = pick(config, 'autoRemapOnImport', 'AutoRemapOnImport') !== false;
+                    page.querySelector('#chkDeleteEmptyRemapped').checked = pick(config, 'deleteEmptyRemappedSources', 'DeleteEmptyRemappedSources') !== false;
+                    page.querySelector('#txtProtectedProviders').value = (pick(config, 'protectedProviders', 'ProtectedProviders') || []).join('\n');
+                    page.querySelector('#txtProtectedPrefixes').value = (pick(config, 'protectedPathPrefixes', 'ProtectedPathPrefixes') || []).join('\n');
+                    page.querySelector('#txtNameMappingRules').value = formatRules(pick(config, 'nameMappingRules', 'NameMappingRules'));
+                    page.querySelector('#txtMergeRemapRules').value = formatRules(pick(config, 'mergeRemapRules', 'MergeRemapRules'));
+                    Dashboard.hideLoadingMsg();
+                }, function (err) {
+                    handleAjaxError(err, '#configError', 'errLoadConfig');
+                });
+            }
+
+            page.addEventListener('pageshow', function () {
+                applyI18n();
+                loadConfig();
+            });
+
+            page.querySelector('#PersonGuardConfigForm').addEventListener('submit', function (e) {
+                e.preventDefault();
+                var errorEl = page.querySelector('#configError');
+                errorEl.textContent = '';
+
+                var nameRuleParsed = parseRulesWithValidation(page.querySelector('#txtNameMappingRules').value, t('lblNameRules'));
+                var mergeRuleParsed = parseRulesWithValidation(page.querySelector('#txtMergeRemapRules').value, t('lblMergeRules'));
+                var allErrors = nameRuleParsed.errors.concat(mergeRuleParsed.errors);
+                if (allErrors.length > 0) {
+                    errorEl.textContent = allErrors.join(' ; ');
+                    return;
+                }
+
+                Dashboard.showLoadingMsg();
+                ApiClient.getPluginConfiguration(pluginId).then(function (config) {
+                    config.EnableAutoGuard = page.querySelector('#chkEnableAutoGuard').checked;
+                    config.AutoLockProtectedPersons = page.querySelector('#chkAutoLock').checked;
+                    config.AutoRemapOnImport = page.querySelector('#chkAutoRemap').checked;
+                    config.DeleteEmptyRemappedSources = page.querySelector('#chkDeleteEmptyRemapped').checked;
+                    config.ProtectedProviders = splitLines(page.querySelector('#txtProtectedProviders').value);
+                    config.ProtectedPathPrefixes = splitLines(page.querySelector('#txtProtectedPrefixes').value);
+                    config.NameMappingRules = nameRuleParsed.rules;
+                    config.MergeRemapRules = mergeRuleParsed.rules;
+                    return ApiClient.updatePluginConfiguration(pluginId, config);
+                }).then(function (result) {
+                    Dashboard.processPluginConfigurationUpdateResult(result);
+                }, function (err) {
+                    handleAjaxError(err, '#configError', 'errSaveConfig');
+                });
+            });
+
+            function renderMismatches(items, summaryPrefix) {
+                var container = page.querySelector('#mismatchResults');
+                var status = page.querySelector('#scanStatus');
+                var onlyProtected = page.querySelector('#chkFilterProtected').checked;
+                var visibleItems = onlyProtected
+                    ? items.filter(function (i) { return Boolean(pick(i, 'isProtected', 'IsProtected')); })
+                    : items;
+
+                var scanText = t('scanSummary', { total: items.length, visible: visibleItems.length });
+                status.textContent = summaryPrefix ? (summaryPrefix + ' | ' + scanText) : scanText;
+
+                if (!visibleItems.length) {
+                    container.innerHTML = '<p>' + escapeHtml(t('noMismatch')) + '</p>';
+                    return;
+                }
+
+                var html = '<table class="tblConnections" style="width:100%; border-collapse: collapse;">' +
+                    '<thead><tr>' +
+                    '<th style="text-align:left; padding:6px;"><input id="chkSelectAllMismatches" type="checkbox" /></th>' +
+                    '<th style="text-align:left; padding:6px;">' + escapeHtml(t('colCurrentName')) + '</th>' +
+                    '<th style="text-align:left; padding:6px;">' + escapeHtml(t('colFolderName')) + '</th>' +
+                    '<th style="text-align:left; padding:6px;">' + escapeHtml(t('colTargetName')) + '</th>' +
+                    '<th style="text-align:left; padding:6px;">' + escapeHtml(t('colLinkedItems')) + '</th>' +
+                    '<th style="text-align:left; padding:6px;">' + escapeHtml(t('colUnlinkedItems')) + '</th>' +
+                    '<th style="text-align:left; padding:6px;">' + escapeHtml(t('colStatus')) + '</th>' +
+                    '<th style="text-align:left; padding:6px;">' + escapeHtml(t('colAction')) + '</th>' +
+                    '</tr></thead><tbody>';
+
+                visibleItems.forEach(function (item) {
+                    var id = pick(item, 'id', 'Id');
+                    var currentName = pick(item, 'currentName', 'CurrentName');
+                    var folderName = pick(item, 'folderName', 'FolderName');
+                    var suggestedName = pick(item, 'suggestedName', 'SuggestedName');
+                    var affectedItemCount = pick(item, 'affectedItemCount', 'AffectedItemCount') || 0;
+                    var unlinkedFolderCount = pick(item, 'unlinkedFolderItemCount', 'UnlinkedFolderItemCount') || 0;
+                    var isProtected = pick(item, 'isProtected', 'IsProtected');
+                    var isLocked = pick(item, 'isLocked', 'IsLocked');
+                    var providers = pick(item, 'providers', 'Providers') || [];
+
+                    var badges = [];
+                    badges.push(isProtected ? t('badgeProtected') : t('badgeUnprotected'));
+                    if (isLocked) badges.push(t('badgeLocked'));
+                    if (providers.length) badges.push(providers.join(', '));
+
+                    html += '<tr style="border-top: 1px solid rgba(255,255,255,0.1);">' +
+                        '<td style="padding:6px;"><input type="checkbox" class="pg-row-check" data-id="' + escapeHtml(id) + '" /></td>' +
+                        '<td style="padding:6px;">' + escapeHtml(currentName) + '</td>' +
+                        '<td style="padding:6px;">' + escapeHtml(folderName) + '</td>' +
+                        '<td style="padding:6px;"><input type="text" class="emby-input pg-target-input" data-id="' + escapeHtml(id) + '" value="' + escapeHtml(suggestedName) + '" style="width:180px;" /></td>' +
+                        '<td style="padding:6px;">' + affectedItemCount + '</td>' +
+                        '<td style="padding:6px;">' + unlinkedFolderCount + '</td>' +
+                        '<td style="padding:6px;">' + escapeHtml(badges.join(' | ')) + '</td>' +
+                        '<td style="padding:6px;"><button type="button" class="raised emby-button pg-repair-btn" data-id="' + escapeHtml(id) + '">' + escapeHtml(t('btnRowRepair')) + '</button></td>' +
+                        '</tr>';
+                });
+
+                html += '</tbody></table>';
+                container.innerHTML = html;
+
+                var selectAll = container.querySelector('#chkSelectAllMismatches');
+                if (selectAll) {
+                    selectAll.addEventListener('change', function () {
+                        container.querySelectorAll('.pg-row-check').forEach(function (cb) {
+                            cb.checked = selectAll.checked;
+                        });
+                    });
+                }
+
+                container.querySelectorAll('.pg-repair-btn').forEach(function (btn) {
+                    btn.addEventListener('click', function () {
+                        var id = btn.getAttribute('data-id');
+                        var input = container.querySelector('.pg-target-input[data-id="' + id + '"]');
+                        var targetName = input ? input.value : '';
+                        Dashboard.showLoadingMsg();
+                        ApiClient.ajax({
+                            type: 'POST',
+                            url: ApiClient.getUrl('PersonGuard/Repair'),
+                            data: JSON.stringify({ personId: id, targetName: targetName }),
+                            contentType: 'application/json',
+                            dataType: 'json'
+                        }).then(function (res) {
+                            Dashboard.hideLoadingMsg();
+                            var repaired = pick(res, 'repaired', 'Repaired');
+                            var msg = pick(res, 'message', 'Message');
+                            var prefix = repaired ? t('singleRepaired') : (msg || t('singleNoChange'));
+                            scanMismatches(prefix);
+                        }, function (err) {
+                            handleAjaxError(err, '#scanStatus', 'errRepair');
+                        });
+                    });
+                });
+            }
+
+            function scanMismatches(summaryPrefix) {
+                Dashboard.showLoadingMsg();
+                ApiClient.getJSON(ApiClient.getUrl('PersonGuard/Scan')).then(function (items) {
+                    Dashboard.hideLoadingMsg();
+                    lastScanItems = items || [];
+                    renderMismatches(lastScanItems, summaryPrefix);
+                }, function (err) {
+                    handleAjaxError(err, '#scanStatus', 'errScan');
+                });
+            }
+
+            function formatBatchSummary(res) {
+                var repaired = pick(res, 'repairedCount', 'RepairedCount') || 0;
+                var noChange = pick(res, 'noChangeCount', 'NoChangeCount') || 0;
+                var skipped = pick(res, 'skippedUnprotectedCount', 'SkippedUnprotectedCount') || 0;
+                var conflictCount = pick(res, 'conflictCount', 'ConflictCount') || 0;
+                var conflicts = pick(res, 'conflicts', 'Conflicts') || [];
+                var msg = t('batchSummary', { repaired: repaired });
+                if (noChange > 0) msg += t('batchNoChange', { count: noChange });
+                if (skipped > 0) msg += t('batchSkipped', { count: skipped });
+                if (conflictCount > 0) msg += t('batchConflict', { count: conflictCount, details: conflicts.join('; ') });
+                return msg;
+            }
+
+            page.querySelector('#chkFilterProtected').addEventListener('change', function () {
+                if (lastScanItems !== null) {
+                    renderMismatches(lastScanItems);
+                }
+            });
+
+            page.querySelector('#btnScanMismatches').addEventListener('click', function () {
+                scanMismatches();
+            });
+
+            page.querySelector('#btnRepairSelected').addEventListener('click', function () {
+                var selectedItems = [];
+                page.querySelectorAll('#mismatchResults .pg-row-check:checked').forEach(function (cb) {
+                    var id = cb.getAttribute('data-id');
+                    var input = page.querySelector('#mismatchResults .pg-target-input[data-id="' + id + '"]');
+                    var targetName = input ? input.value : null;
+                    selectedItems.push({ personId: id, targetName: targetName });
+                });
+                if (!selectedItems.length) {
+                    page.querySelector('#scanStatus').textContent = t('selectAtLeastOne');
+                    return;
+                }
+                if (!confirm(t('confirmRepairSelected', { count: selectedItems.length }))) return;
+                Dashboard.showLoadingMsg();
+                ApiClient.ajax({
+                    type: 'POST',
+                    url: ApiClient.getUrl('PersonGuard/RepairAll'),
+                    data: JSON.stringify({ includeUnprotected: true, items: selectedItems }),
+                    contentType: 'application/json',
+                    dataType: 'json'
+                }).then(function (res) {
+                    Dashboard.hideLoadingMsg();
+                    scanMismatches(formatBatchSummary(res));
+                }, function (err) {
+                    handleAjaxError(err, '#scanStatus', 'errRepairSelected');
+                });
+            });
+
+            page.querySelector('#btnRepairAll').addEventListener('click', function () {
+                if (!confirm(t('confirmRepairAll'))) return;
+                Dashboard.showLoadingMsg();
+                ApiClient.ajax({
+                    type: 'POST',
+                    url: ApiClient.getUrl('PersonGuard/RepairAll'),
+                    data: JSON.stringify({ includeUnprotected: false }),
+                    contentType: 'application/json',
+                    dataType: 'json'
+                }).then(function (res) {
+                    Dashboard.hideLoadingMsg();
+                    scanMismatches(formatBatchSummary(res));
+                }, function (err) {
+                    handleAjaxError(err, '#scanStatus', 'errRepairAll');
+                });
+            });
+
+            function renderUnlinked(items) {
+                var container = page.querySelector('#unlinkedResults');
+                if (!items || !items.length) {
+                    container.innerHTML = '<p>' + escapeHtml(t('noUnlinked')) + '</p>';
+                    return;
+                }
+                var html = '<h4>' + escapeHtml(t('unlinkedHeading', { count: items.length })) + '</h4><ul>';
+                items.forEach(function (item) {
+                    var actorName = pick(item, 'actorName', 'ActorName');
+                    var itemCount = pick(item, 'itemCount', 'ItemCount') || 0;
+                    var sampleItems = pick(item, 'sampleItems', 'SampleItems') || [];
+                    html += '<li><strong>' + escapeHtml(actorName) + '</strong> (' +
+                        escapeHtml(t('unlinkedItemFormat', { count: itemCount, samples: sampleItems.join(', ') })) + ')</li>';
+                });
+                html += '</ul>';
+                container.innerHTML = html;
+            }
+
+            page.querySelector('#btnScanUnlinked').addEventListener('click', function () {
+                Dashboard.showLoadingMsg();
+                ApiClient.getJSON(ApiClient.getUrl('PersonGuard/ScanUnlinked')).then(function (items) {
+                    Dashboard.hideLoadingMsg();
+                    lastUnlinkedItems = items || [];
+                    renderUnlinked(lastUnlinkedItems);
+                }, function (err) {
+                    handleAjaxError(err, '#scanStatus', 'errScanUnlinked');
+                });
+            });
+
+            function validateMergeInputs() {
+                var src = page.querySelector('#txtMergeSource').value.trim();
+                var dst = page.querySelector('#txtMergeTarget').value.trim();
+                var status = page.querySelector('#mergeStatus');
+                if (!src || !dst) {
+                    status.textContent = t('mergeNeedNames');
+                    return null;
+                }
+                if (src.toLowerCase() === dst.toLowerCase()) {
+                    status.textContent = t('mergeSameNames');
+                    return null;
+                }
+                return { src: src, dst: dst };
+            }
+
+            function renderMergePreview(res) {
+                var items = pick(res, 'affectedItems', 'AffectedItems') || [];
+                page.querySelector('#mergeStatus').textContent = t('mergePreviewSummary', { count: items.length });
+                var html = '<ul>';
+                items.slice(0, 50).forEach(function (i) {
+                    html += '<li>[' + escapeHtml(pick(i, 'type', 'Type')) + '] ' + escapeHtml(pick(i, 'name', 'Name')) + ' (' + escapeHtml(pick(i, 'path', 'Path')) + ')</li>';
+                });
+                if (items.length > 50) {
+                    html += '<li>' + escapeHtml(t('mergeMoreItems', { count: items.length - 50 })) + '</li>';
+                }
+                html += '</ul>';
+                page.querySelector('#mergePreviewResults').innerHTML = html;
+            }
+
+            page.querySelector('#btnPreviewMerge').addEventListener('click', function () {
+                var pair = validateMergeInputs();
+                if (!pair) return;
+                Dashboard.showLoadingMsg();
+                ApiClient.getJSON(ApiClient.getUrl('PersonGuard/MergePreview', { sourceName: pair.src, targetName: pair.dst })).then(function (res) {
+                    Dashboard.hideLoadingMsg();
+                    lastPreviewRes = res || {};
+                    renderMergePreview(lastPreviewRes);
+                }, function (err) {
+                    handleAjaxError(err, '#mergeStatus', 'errPreview');
+                });
+            });
+
+            page.querySelector('#btnExecuteMerge').addEventListener('click', function () {
+                var pair = validateMergeInputs();
+                if (!pair) return;
+                if (!confirm(t('confirmMerge', { src: pair.src, dst: pair.dst }))) return;
+                Dashboard.showLoadingMsg();
+                ApiClient.ajax({
+                    type: 'POST',
+                    url: ApiClient.getUrl('PersonGuard/Merge'),
+                    data: JSON.stringify({
+                        sourceName: pair.src,
+                        targetName: pair.dst,
+                        deleteEmptySource: page.querySelector('#chkMergeDeleteSource').checked,
+                        saveMappingRule: page.querySelector('#chkMergeSaveRule').checked
+                    }),
+                    contentType: 'application/json',
+                    dataType: 'json'
+                }).then(function (res) {
+                    Dashboard.hideLoadingMsg();
+                    var updatedCount = pick(res, 'updatedItemCount', 'UpdatedItemCount') || 0;
+                    var deletedSource = pick(res, 'deletedSourcePerson', 'DeletedSourcePerson');
+                    var savedRule = pick(res, 'savedMappingRule', 'SavedMappingRule');
+                    page.querySelector('#mergeStatus').textContent =
+                        t('mergeDone', { count: updatedCount }) +
+                        (deletedSource ? t('mergeDeletedSource') : '') +
+                        (savedRule ? t('mergeSavedRule') : '');
+                    if (savedRule) loadConfig();
+                }, function (err) {
+                    handleAjaxError(err, '#mergeStatus', 'errMerge');
+                });
+            });
+
+            applyI18n();
+        })();
+    </script>
+</div>
+</body>
+</html>

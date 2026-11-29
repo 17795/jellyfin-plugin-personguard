@@ -1,0 +1,11 @@
+{
+  "guid": "a7f3c9e2-4b18-4d6a-9f21-8c3e5d7b9a10",
+  "name": "PersonGuard",
+  "description": "Protects and repairs Person metadata against cross-scraper overwrites, and supports merging or remapping cast credits.",
+  "overview": "Protect Person names from cross-scraper overwrites, diagnose & repair mismatched entries, and merge/remap cast credits.",
+  "owner": "Tibbar",
+  "category": "Metadata",
+  "version": "1.0.0.0",
+  "targetAbi": "10.11.0.0",
+  "changelog": "Initial release: auto-protection service, scheduled task, mismatch scan/repair, and actor merge/remap."
+}
