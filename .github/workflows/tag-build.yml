@@ -68,5 +68,4 @@ jobs:
             --verify-tag \
             --prerelease \
             --title "PersonGuard $TAG" \
-            --notes "Compatible with Jellyfin 10.11.x." \
             --generate-notes
