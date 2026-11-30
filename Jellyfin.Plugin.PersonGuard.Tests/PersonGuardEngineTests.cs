@@ -317,10 +317,13 @@ public class PersonGuardEngineTests
         var mergeResult = await engine.ExecuteMergeAsync(
             "元名前（別名）",
             "元名前",
-            deleteEmptySource: false,
+            deleteEmptySource: true,
             saveMappingRule: true,
             CancellationToken.None);
 
+        Assert.False(mergeResult.DeletedSourcePerson);
+        lib.Verify(l => l.GetItemList(It.Is<InternalItemsQuery>(q => q.Name == sourcePerson.Name)), Times.Never);
+        lib.Verify(l => l.DeleteItem(It.IsAny<BaseItem>(), It.IsAny<DeleteOptions>(), It.IsAny<bool>()), Times.Never);
         Assert.Equal(1, mergeResult.UpdatedItemCount);
         Assert.True(mergeResult.SavedMappingRule);
         Assert.Contains(movie.Id, engine.SavedRepositoryItemIds);
@@ -621,11 +624,18 @@ public class PersonGuardEngineTests
         var config = new PluginConfiguration();
         Assert.Empty(config.ProtectedProviders);
         Assert.Empty(config.ProtectedPathPrefixes);
-        Assert.True(config.DeleteEmptyRemappedSources);
+    }
+
+    private static FakeConfigProvider LoadLegacyCleanupConfig()
+    {
+        const string xml = "<PluginConfiguration><DeleteEmptyRemappedSources>true</DeleteEmptyRemappedSources></PluginConfiguration>";
+        using var reader = new System.IO.StringReader(xml);
+        var serializer = new System.Xml.Serialization.XmlSerializer(typeof(PluginConfiguration));
+        return new FakeConfigProvider { Config = (PluginConfiguration)serializer.Deserialize(reader)! };
     }
 
     [Fact]
-    public async Task RemapItemPeopleAsync_DeletesEmptySourcePerson_WhenEnabled()
+    public async Task RemapItemPeopleAsync_KeepsEmptySourcePerson_WithLegacyCleanupEnabled()
     {
         var movie = new Movie { Id = Guid.NewGuid(), Name = "New Import" };
         var emptySourcePerson = new Person { Id = Guid.NewGuid(), Name = "OldAlias", Path = "/metadata/People/O/OldAlias" };
@@ -643,90 +653,18 @@ public class PersonGuardEngineTests
         lib.Setup(l => l.GetItemList(It.Is<InternalItemsQuery>(q => q.Person == "OldAlias")))
             .Returns([]);
 
-        var configProvider = new FakeConfigProvider();
-        configProvider.Config.AutoRemapOnImport = true;
-        configProvider.Config.DeleteEmptyRemappedSources = true;
+        var configProvider = LoadLegacyCleanupConfig();
         configProvider.Config.MergeRemapRules.Add(new PersonMappingRule { SourceName = "OldAlias", TargetName = "CanonicalName" });
 
         var engine = new TestablePersonGuardEngine(lib.Object, CreateFileSystemMock().Object, configProvider);
         var changed = await engine.RemapItemPeopleAsync(movie, CancellationToken.None);
 
         Assert.True(changed);
-        lib.Verify(l => l.DeleteItem(emptySourcePerson, It.Is<DeleteOptions>(o => !o.DeleteFileLocation), false), Times.Once);
-    }
-
-    [Fact]
-    public async Task RemapItemPeopleAsync_KeepsSourcePerson_WhenDisabledOrStillReferenced()
-    {
-        var movie = new Movie { Id = Guid.NewGuid(), Name = "New Import" };
-        var movie2 = new Movie { Id = Guid.NewGuid(), Name = "New Import 2" };
-        var otherMovie = new Movie { Id = Guid.NewGuid(), Name = "Other Movie" };
-        var sourcePerson = new Person { Id = Guid.NewGuid(), Name = "OldAlias", Path = "/metadata/People/O/OldAlias" };
-
-        var lib = new Mock<ILibraryManager>();
-        lib.Setup(l => l.GetItemById(movie.Id)).Returns(movie);
-        lib.Setup(l => l.GetItemById(movie2.Id)).Returns(movie2);
-        lib.Setup(l => l.GetItemById(sourcePerson.Id)).Returns(sourcePerson);
-        lib.Setup(l => l.GetPeople(movie)).Returns([new PersonInfo { Name = "OldAlias", Type = PersonKind.Actor }]);
-        lib.Setup(l => l.GetPeople(movie2)).Returns([new PersonInfo { Name = "OldAlias", Type = PersonKind.Actor }]);
-        lib.Setup(l => l.UpdatePeopleAsync(It.IsAny<BaseItem>(), It.IsAny<IReadOnlyList<PersonInfo>>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
-        lib.Setup(l => l.GetItemList(It.Is<InternalItemsQuery>(q => q.Name == "OldAlias")))
-            .Returns([sourcePerson]);
-        lib.Setup(l => l.GetItemList(It.Is<InternalItemsQuery>(q => q.PersonIds.Contains(sourcePerson.Id))))
-            .Returns([]);
-        lib.Setup(l => l.GetItemList(It.Is<InternalItemsQuery>(q => q.Person == "OldAlias")))
-            .Returns([otherMovie]);
-
-        var configProvider = new FakeConfigProvider();
-        configProvider.Config.AutoRemapOnImport = true;
-        configProvider.Config.DeleteEmptyRemappedSources = false;
-        configProvider.Config.MergeRemapRules.Add(new PersonMappingRule { SourceName = "OldAlias", TargetName = "CanonicalName" });
-
-        var engine = new TestablePersonGuardEngine(lib.Object, CreateFileSystemMock().Object, configProvider);
-        var changed1 = await engine.RemapItemPeopleAsync(movie, CancellationToken.None);
-        Assert.True(changed1);
-        lib.Verify(l => l.DeleteItem(It.IsAny<BaseItem>(), It.IsAny<DeleteOptions>(), It.IsAny<bool>()), Times.Never);
-
-        // Distinct movie2 avoids cooldown; still-referenced sourcePerson must NOT be deleted
-        configProvider.Config.DeleteEmptyRemappedSources = true;
-        var changed2 = await engine.RemapItemPeopleAsync(movie2, CancellationToken.None);
-        Assert.True(changed2);
-        lib.Verify(l => l.GetItemList(It.Is<InternalItemsQuery>(q => q.Person == "OldAlias")), Times.Once);
         lib.Verify(l => l.DeleteItem(It.IsAny<BaseItem>(), It.IsAny<DeleteOptions>(), It.IsAny<bool>()), Times.Never);
     }
 
     [Fact]
-    public async Task RemapItemPeopleAsync_SkipsDeletingSource_WhenItIsTargetOfAnotherRule()
-    {
-        var movie = new Movie { Id = Guid.NewGuid(), Name = "Chain Movie" };
-        var personB = new Person { Id = Guid.NewGuid(), Name = "B", Path = "/metadata/People/B/B" };
-
-        var lib = new Mock<ILibraryManager>();
-        lib.Setup(l => l.GetItemById(movie.Id)).Returns(movie);
-        lib.Setup(l => l.GetItemById(personB.Id)).Returns(personB);
-        lib.Setup(l => l.GetPeople(movie)).Returns([new PersonInfo { Name = "B", Type = PersonKind.Actor }]);
-        lib.Setup(l => l.UpdatePeopleAsync(movie, It.IsAny<IReadOnlyList<PersonInfo>>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
-        lib.Setup(l => l.GetItemList(It.Is<InternalItemsQuery>(q => q.Name == "B"))).Returns([personB]);
-        lib.Setup(l => l.GetItemList(It.Is<InternalItemsQuery>(q => q.PersonIds.Contains(personB.Id)))).Returns([]);
-        lib.Setup(l => l.GetItemList(It.Is<InternalItemsQuery>(q => q.Person == "B"))).Returns([]);
-
-        var configProvider = new FakeConfigProvider();
-        configProvider.Config.AutoRemapOnImport = true;
-        configProvider.Config.DeleteEmptyRemappedSources = true;
-        configProvider.Config.MergeRemapRules.Add(new PersonMappingRule { SourceName = "A", TargetName = "B" });
-        configProvider.Config.MergeRemapRules.Add(new PersonMappingRule { SourceName = "B", TargetName = "C" });
-
-        var engine = new TestablePersonGuardEngine(lib.Object, CreateFileSystemMock().Object, configProvider);
-        var changed = await engine.RemapItemPeopleAsync(movie, CancellationToken.None);
-
-        Assert.True(changed);
-        lib.Verify(l => l.DeleteItem(It.IsAny<BaseItem>(), It.IsAny<DeleteOptions>(), It.IsAny<bool>()), Times.Never);
-    }
-
-    [Fact]
-    public async Task RunScheduledGuardAsync_DeletesEmptyMergeRuleSourcePersons_OnlyForConfiguredRules()
+    public async Task RunScheduledGuardAsync_KeepsSourcePersons_WithLegacyCleanupEnabled()
     {
         var emptyAlias = new Person { Id = Guid.NewGuid(), Name = "EmptyAlias", Path = "/metadata/People/E/EmptyAlias" };
         var busyAlias = new Person { Id = Guid.NewGuid(), Name = "BusyAlias", Path = "/metadata/People/B/BusyAlias" };
@@ -745,18 +683,15 @@ public class PersonGuardEngineTests
         lib.Setup(l => l.GetItemList(It.Is<InternalItemsQuery>(q => q.Person == "EmptyAlias"))).Returns([]);
         lib.Setup(l => l.GetItemList(It.Is<InternalItemsQuery>(q => q.PersonIds.Contains(busyAlias.Id)))).Returns([busyMovie]);
 
-        var configProvider = new FakeConfigProvider();
-        configProvider.Config.AutoRemapOnImport = true;
-        configProvider.Config.DeleteEmptyRemappedSources = true;
+        var configProvider = LoadLegacyCleanupConfig();
         configProvider.Config.MergeRemapRules.Add(new PersonMappingRule { SourceName = "EmptyAlias", TargetName = "Target1" });
         configProvider.Config.MergeRemapRules.Add(new PersonMappingRule { SourceName = "BusyAlias", TargetName = "Target2" });
 
         var engine = new TestablePersonGuardEngine(lib.Object, CreateFileSystemMock().Object, configProvider);
         await engine.RunScheduledGuardAsync(new Progress<double>(), CancellationToken.None);
 
-        lib.Verify(l => l.DeleteItem(emptyAlias, It.Is<DeleteOptions>(o => !o.DeleteFileLocation), false), Times.Once);
-        lib.Verify(l => l.DeleteItem(busyAlias, It.IsAny<DeleteOptions>(), It.IsAny<bool>()), Times.Never);
-        lib.Verify(l => l.DeleteItem(unrelatedEmpty, It.IsAny<DeleteOptions>(), It.IsAny<bool>()), Times.Never);
+        Assert.Equal(0, configProvider.MergeSnapshotCalls);
+        lib.Verify(l => l.DeleteItem(It.IsAny<BaseItem>(), It.IsAny<DeleteOptions>(), It.IsAny<bool>()), Times.Never);
     }
 
     [Fact]

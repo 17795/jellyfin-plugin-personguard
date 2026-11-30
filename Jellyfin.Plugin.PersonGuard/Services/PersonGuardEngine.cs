@@ -155,7 +155,6 @@ public class PersonGuardEngine : IDisposable
             return false;
         }
 
-        HashSet<string>? remappedSources = null;
         var gate = GetLockForItem(itemId);
         await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -172,7 +171,7 @@ public class PersonGuardEngine : IDisposable
             }
 
             var people = _libraryManager.GetPeople(latestItem);
-            if (people.Count == 0 || !TryRemapPeopleList(people, rules, out var updatedPeople, out var triggeredSources))
+            if (people.Count == 0 || !TryRemapPeopleList(people, rules, out var updatedPeople))
             {
                 return false;
             }
@@ -182,39 +181,12 @@ public class PersonGuardEngine : IDisposable
             await SaveItemToRepositoryAsync(latestItem, cancellationToken).ConfigureAwait(false);
             MarkRecentlyUpdated(latestItem.Id);
 
-            remappedSources = triggeredSources;
             _logger.LogInformation("PersonGuard remapped People on item {ItemName} ({ItemId})", latestItem.Name, latestItem.Id);
         }
         finally
         {
             gate.Release();
         }
-
-        if (remappedSources == null)
-        {
-            return false;
-        }
-
-        if (config.DeleteEmptyRemappedSources)
-        {
-            var targetSet = new HashSet<string>(
-                rules
-                    .Where(r => !string.IsNullOrWhiteSpace(r.TargetName))
-                    .Select(r => r.TargetName.Trim().Normalize(NormalizationForm.FormC)),
-                StringComparer.OrdinalIgnoreCase);
-
-            foreach (var sourceName in remappedSources)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (targetSet.Contains(sourceName))
-                {
-                    continue;
-                }
-
-                await TryDeleteEmptySourcePersonAsync(sourceName, cancellationToken).ConfigureAwait(false);
-            }
-        }
-
         return true;
     }
 
@@ -568,45 +540,6 @@ public class PersonGuardEngine : IDisposable
             }
         }
 
-        if (config.AutoRemapOnImport && config.DeleteEmptyRemappedSources)
-        {
-            var mergeRules = _configProvider.GetMergeRemapRulesSnapshot();
-            if (mergeRules.Count > 0)
-            {
-                var targetSet = new HashSet<string>(
-                    mergeRules
-                        .Where(r => !string.IsNullOrWhiteSpace(r.TargetName))
-                        .Select(r => r.TargetName.Trim().Normalize(NormalizationForm.FormC)),
-                    StringComparer.OrdinalIgnoreCase);
-
-                var sourceCandidates = mergeRules
-                    .Where(r => !string.IsNullOrWhiteSpace(r.SourceName) && !string.IsNullOrWhiteSpace(r.TargetName))
-                    .Select(r => new
-                    {
-                        Source = r.SourceName.Trim().Normalize(NormalizationForm.FormC),
-                        Target = r.TargetName.Trim().Normalize(NormalizationForm.FormC)
-                    })
-                    .Where(r => !string.Equals(r.Source, r.Target, StringComparison.OrdinalIgnoreCase) && !targetSet.Contains(r.Source))
-                    .Select(r => r.Source)
-                    .Distinct(StringComparer.OrdinalIgnoreCase);
-
-                var cleaned = 0;
-                foreach (var src in sourceCandidates)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    if (await TryDeleteEmptySourcePersonAsync(src, cancellationToken).ConfigureAwait(false))
-                    {
-                        cleaned++;
-                    }
-                }
-
-                if (cleaned > 0)
-                {
-                    _logger.LogInformation("PersonGuard scheduled cleanup removed {Count} empty remapped source Person(s).", cleaned);
-                }
-            }
-        }
-
         return updated;
     }
 
@@ -639,8 +572,7 @@ public class PersonGuardEngine : IDisposable
     }
 
     /// <summary>
-    /// Remaps all media items from sourceName to targetName, optionally deleting the empty source Person
-    /// and saving a persistent merge/remap rule.
+    /// Remaps media items without deleting the source Person, optionally saving a persistent rule.
     /// </summary>
     public async Task<MergeResultDto> ExecuteMergeAsync(
         string sourceName,
@@ -684,7 +616,7 @@ public class PersonGuardEngine : IDisposable
             {
                 var latestItem = _libraryManager.GetItemById(item.Id) ?? item;
                 var people = _libraryManager.GetPeople(latestItem);
-                if (people.Count == 0 || !TryRemapPeopleList(people, mergeRules, out var newPeople, out _))
+                if (people.Count == 0 || !TryRemapPeopleList(people, mergeRules, out var newPeople))
                 {
                     continue;
                 }
@@ -701,9 +633,6 @@ public class PersonGuardEngine : IDisposable
             }
         }
 
-        var deletedSource = deleteEmptySource &&
-            await TryDeleteEmptySourcePersonAsync(normSource, cancellationToken).ConfigureAwait(false);
-
         if (saveMappingRule)
         {
             _configProvider.AddOrUpdateMergeRemapRule(normSource, normTarget);
@@ -712,7 +641,7 @@ public class PersonGuardEngine : IDisposable
         return new MergeResultDto
         {
             UpdatedItemCount = updatedItems,
-            DeletedSourcePerson = deletedSource,
+            DeletedSourcePerson = false,
             SavedMappingRule = saveMappingRule
         };
     }
@@ -723,66 +652,10 @@ public class PersonGuardEngine : IDisposable
     protected virtual Task SaveItemToRepositoryAsync(BaseItem item, CancellationToken cancellationToken) =>
         item.UpdateToRepositoryAsync(ItemUpdateType.MetadataEdit, cancellationToken);
 
-    private async Task<bool> TryDeleteEmptySourcePersonAsync(string sourceName, CancellationToken cancellationToken)
-    {
-        var normSource = sourceName.Trim().Normalize(NormalizationForm.FormC);
-        if (string.IsNullOrEmpty(normSource))
-        {
-            return false;
-        }
-
-        var sourcePerson = FindPersonByName(normSource);
-        if (sourcePerson == null)
-        {
-            return false;
-        }
-
-        var personGate = GetLockForItem(sourcePerson.Id);
-        await personGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
-        {
-            if (_libraryManager.GetItemById(sourcePerson.Id) is not Person latestSource)
-            {
-                return false;
-            }
-
-            if (!string.Equals(latestSource.Name?.Trim().Normalize(NormalizationForm.FormC), normSource, StringComparison.OrdinalIgnoreCase))
-            {
-                return false;
-            }
-
-            var remainingById = _libraryManager.GetItemList(new InternalItemsQuery
-            {
-                PersonIds = [latestSource.Id],
-                Recursive = true
-            });
-
-            if (remainingById.Count > 0)
-            {
-                return false;
-            }
-
-            var remainingByName = FindItemsByPersonName(normSource);
-            if (remainingByName.Count > 0)
-            {
-                return false;
-            }
-
-            _libraryManager.DeleteItem(latestSource, new DeleteOptions { DeleteFileLocation = false }, false);
-            _logger.LogInformation("PersonGuard deleted empty remapped source Person '{PersonName}' ({PersonId})", latestSource.Name, latestSource.Id);
-            return true;
-        }
-        finally
-        {
-            personGate.Release();
-        }
-    }
-
     private static bool TryRemapPeopleList(
         IReadOnlyList<PersonInfo> people,
         IReadOnlyList<PersonMappingRule> rules,
-        out List<PersonInfo> updatedPeople,
-        out HashSet<string> triggeredSources)
+        out List<PersonInfo> updatedPeople)
     {
         var activeRules = rules
             .Where(r => !string.IsNullOrWhiteSpace(r.SourceName) && !string.IsNullOrWhiteSpace(r.TargetName))
@@ -797,11 +670,9 @@ public class PersonGuardEngine : IDisposable
         if (activeRules.Count == 0)
         {
             updatedPeople = [];
-            triggeredSources = [];
             return false;
         }
 
-        triggeredSources = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var triggeredTargets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var mappedEntries = new List<(PersonInfo Person, string FinalName, bool WasMapped)>(people.Count);
 
@@ -815,7 +686,6 @@ public class PersonGuardEngine : IDisposable
                 if (string.Equals(currentName, rule.Source, StringComparison.OrdinalIgnoreCase))
                 {
                     mappedTarget = rule.Target;
-                    triggeredSources.Add(rule.Source);
                     break;
                 }
             }

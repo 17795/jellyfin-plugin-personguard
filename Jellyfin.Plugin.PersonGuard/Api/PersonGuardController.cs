@@ -56,7 +56,7 @@ public class MergeActorRequest
     [Required]
     public string TargetName { get; set; } = string.Empty;
 
-    /// <summary>Gets or sets a value indicating whether to delete the empty source Person entity.</summary>
+    /// <summary>Gets or sets the legacy cleanup flag. Accepted for compatibility; source people are never deleted.</summary>
     public bool DeleteEmptySource { get; set; }
 
     /// <summary>Gets or sets a value indicating whether to save a persistent merge remap rule.</summary>

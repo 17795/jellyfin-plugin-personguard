@@ -43,14 +43,6 @@
                         <div class="fieldDescription" data-i18n="descAutoRemap">Applies the "Cast Remap Rules" below automatically whenever a media item is added or updated.</div>
                     </div>
 
-                    <div class="checkboxContainer checkboxContainer-withDescription">
-                        <label class="emby-checkbox-label">
-                            <input id="chkDeleteEmptyRemapped" type="checkbox" is="emby-checkbox" />
-                            <span data-i18n="lblDeleteEmptyRemapped">Auto-Delete Empty Remapped Source People</span>
-                        </label>
-                        <div class="fieldDescription" data-i18n="descDeleteEmptyRemapped">After auto-remapping cast (and during scheduled audits), deletes the rule's source Person entry if no media items remain linked to it.</div>
-                    </div>
-
                     <div class="inputContainer">
                         <label class="inputLabel inputLabelUnfocused" for="txtProtectedProviders" data-i18n="lblProviders">Protected Metadata Providers (one per line, case-insensitive)</label>
                         <textarea id="txtProtectedProviders" is="emby-textarea" rows="3" class="emby-textarea" style="width: 100%;" data-i18n-placeholder="phProviders" placeholder="ProviderA&#10;ProviderB"></textarea>
@@ -106,13 +98,11 @@
                     <button id="btnRepairAll" is="emby-button" type="button" class="raised emby-button" style="background-color: #c62828; color: #fff;">
                         <span data-i18n="btnRepairAll">Repair All Protected</span>
                     </button>
-                    <button id="btnScanUnlinked" is="emby-button" type="button" class="raised emby-button">
-                        <span data-i18n="btnScanUnlinked">Scan Unlinked Cast (Missing in UI)</span>
-                    </button>
+
                 </div>
                 <div id="scanStatus" style="margin-bottom: 1em; font-weight: bold;"></div>
                 <div id="mismatchResults"></div>
-                <div id="unlinkedResults" style="margin-top: 1.5em;"></div>
+
             </div>
 
             <hr style="margin: 2em 0; border-color: rgba(255,255,255,0.1);" />
@@ -127,12 +117,6 @@
                 <div class="inputContainer">
                     <label class="inputLabel inputLabelUnfocused" for="txtMergeTarget" data-i18n="lblMergeTarget">Target Name</label>
                     <input id="txtMergeTarget" type="text" is="emby-input" class="emby-input" />
-                </div>
-                <div class="checkboxContainer">
-                    <label class="emby-checkbox-label">
-                        <input id="chkMergeDeleteSource" type="checkbox" is="emby-checkbox" />
-                        <span data-i18n="lblMergeDelete">Delete source person entry if no media items remain linked</span>
-                    </label>
                 </div>
                 <div class="checkboxContainer">
                     <label class="emby-checkbox-label">
@@ -159,7 +143,7 @@
             var pluginId = 'a7f3c9e2-4b18-4d6a-9f21-8c3e5d7b9a10';
             var page = document.querySelector('#PersonGuardConfigPage');
             var lastScanItems = null;
-            var lastUnlinkedItems = null;
+
             var lastPreviewRes = null;
 
             var I18N = {
@@ -173,8 +157,6 @@
                     descAutoLock: 'Automatically locks the Name field on protected people so subsequent metadata refreshes cannot overwrite it.',
                     lblAutoRemap: 'Auto-Remap Cast on Media Import / Update',
                     descAutoRemap: 'Applies the "Cast Remap Rules" below automatically whenever a media item is added or updated.',
-                    lblDeleteEmptyRemapped: 'Auto-Delete Empty Remapped Source People',
-                    descDeleteEmptyRemapped: 'After auto-remapping cast (and during scheduled audits), deletes the rule\'s source Person entry if no media items remain linked to it.',
                     lblProviders: 'Protected Metadata Providers (one per line, case-insensitive)',
                     phProviders: 'ProviderA\nProviderB',
                     descProviders: 'Any person carrying at least one of these external provider IDs is protected, even if other scraper IDs are also present.',
@@ -199,7 +181,6 @@
                     descSec3: 'Reassigns all media items from the source name to the target name and updates local .nfo files (when enabled in library settings).',
                     lblMergeSource: 'Source Name',
                     lblMergeTarget: 'Target Name',
-                    lblMergeDelete: 'Delete source person entry if no media items remain linked',
                     lblMergeSave: 'Save as persistent Cast Remap Rule for future imports',
                     btnPreviewMerge: 'Preview Affected Items',
                     btnExecuteMerge: 'Execute Merge / Replace',
@@ -249,7 +230,6 @@
                     mergeMoreItems: '... and {count} more item(s)',
                     confirmMerge: 'Merge / replace "{src}" with "{dst}"?',
                     mergeDone: 'Merge complete: updated {count} item(s)',
-                    mergeDeletedSource: ', deleted empty source entry',
                     mergeSavedRule: ', saved remap rule'
                 },
                 zh: {
@@ -262,8 +242,6 @@
                     descAutoLock: '自动锁定受保护人物的“名称”字段，防止后续刷新元数据时再次被覆盖。',
                     lblAutoRemap: '媒体入库 / 更新时自动重映射演职员',
                     descAutoRemap: '当影片或剧集添加或更新时，自动按下方“演职员重映射规则”替换列表中的名称。',
-                    lblDeleteEmptyRemapped: '自动清理重映射后为空的源人物条目',
-                    descDeleteEmptyRemapped: '自动重映射演职员后（以及定时巡检时），若规则中的源人物已无任何关联媒体，则自动删除该空人物条目。',
                     lblProviders: '受保护元数据来源（每行一个，不区分大小写）',
                     phProviders: 'ProviderA\nProviderB',
                     descProviders: '只要人物外部 ID 包含其中任意一项（即使同时存在其他刮削源 ID），即纳入保护。',
@@ -288,7 +266,6 @@
                     descSec3: '将“源名称”名下的所有媒体关联重映射到“目标名称”，并在媒体库开启本地元数据时同步更新 .nfo 文件。',
                     lblMergeSource: '源名称 (Source)',
                     lblMergeTarget: '目标名称 (Target)',
-                    lblMergeDelete: '迁移后若源人物无关联媒体，则删除源人物条目',
                     lblMergeSave: '保存为持久化演职员重映射规则（后续入库自动替换）',
                     btnPreviewMerge: '预览影响范围',
                     btnExecuteMerge: '执行合并 / 替换',
@@ -338,7 +315,6 @@
                     mergeMoreItems: '... 以及其余 {count} 部',
                     confirmMerge: '确认将 "{src}" 合并/替换为 "{dst}" 吗？',
                     mergeDone: '合并完成：已更新 {count} 部媒体',
-                    mergeDeletedSource: '，已删除空源人物',
                     mergeSavedRule: '，已保存重映射规则'
                 }
             };
@@ -378,9 +354,7 @@
                 if (lastScanItems !== null) {
                     renderMismatches(lastScanItems);
                 }
-                if (lastUnlinkedItems !== null) {
-                    renderUnlinked(lastUnlinkedItems);
-                }
+
                 if (lastPreviewRes !== null) {
                     renderMergePreview(lastPreviewRes);
                 }
@@ -480,7 +454,6 @@
                     page.querySelector('#chkEnableAutoGuard').checked = pick(config, 'enableAutoGuard', 'EnableAutoGuard') !== false;
                     page.querySelector('#chkAutoLock').checked = pick(config, 'autoLockProtectedPersons', 'AutoLockProtectedPersons') !== false;
                     page.querySelector('#chkAutoRemap').checked = pick(config, 'autoRemapOnImport', 'AutoRemapOnImport') !== false;
-                    page.querySelector('#chkDeleteEmptyRemapped').checked = pick(config, 'deleteEmptyRemappedSources', 'DeleteEmptyRemappedSources') !== false;
                     page.querySelector('#txtProtectedProviders').value = (pick(config, 'protectedProviders', 'ProtectedProviders') || []).join('\n');
                     page.querySelector('#txtProtectedPrefixes').value = (pick(config, 'protectedPathPrefixes', 'ProtectedPathPrefixes') || []).join('\n');
                     page.querySelector('#txtNameMappingRules').value = formatRules(pick(config, 'nameMappingRules', 'NameMappingRules'));
@@ -514,7 +487,6 @@
                     config.EnableAutoGuard = page.querySelector('#chkEnableAutoGuard').checked;
                     config.AutoLockProtectedPersons = page.querySelector('#chkAutoLock').checked;
                     config.AutoRemapOnImport = page.querySelector('#chkAutoRemap').checked;
-                    config.DeleteEmptyRemappedSources = page.querySelector('#chkDeleteEmptyRemapped').checked;
                     config.ProtectedProviders = splitLines(page.querySelector('#txtProtectedProviders').value);
                     config.ProtectedPathPrefixes = splitLines(page.querySelector('#txtProtectedPrefixes').value);
                     config.NameMappingRules = nameRuleParsed.rules;
@@ -699,34 +671,6 @@
                 });
             });
 
-            function renderUnlinked(items) {
-                var container = page.querySelector('#unlinkedResults');
-                if (!items || !items.length) {
-                    container.innerHTML = '<p>' + escapeHtml(t('noUnlinked')) + '</p>';
-                    return;
-                }
-                var html = '<h4>' + escapeHtml(t('unlinkedHeading', { count: items.length })) + '</h4><ul>';
-                items.forEach(function (item) {
-                    var actorName = pick(item, 'actorName', 'ActorName');
-                    var itemCount = pick(item, 'itemCount', 'ItemCount') || 0;
-                    var sampleItems = pick(item, 'sampleItems', 'SampleItems') || [];
-                    html += '<li><strong>' + escapeHtml(actorName) + '</strong> (' +
-                        escapeHtml(t('unlinkedItemFormat', { count: itemCount, samples: sampleItems.join(', ') })) + ')</li>';
-                });
-                html += '</ul>';
-                container.innerHTML = html;
-            }
-
-            page.querySelector('#btnScanUnlinked').addEventListener('click', function () {
-                Dashboard.showLoadingMsg();
-                ApiClient.getJSON(ApiClient.getUrl('PersonGuard/ScanUnlinked')).then(function (items) {
-                    Dashboard.hideLoadingMsg();
-                    lastUnlinkedItems = items || [];
-                    renderUnlinked(lastUnlinkedItems);
-                }, function (err) {
-                    handleAjaxError(err, '#scanStatus', 'errScanUnlinked');
-                });
-            });
 
             function validateMergeInputs() {
                 var src = page.querySelector('#txtMergeSource').value.trim();
@@ -781,7 +725,6 @@
                     data: JSON.stringify({
                         sourceName: pair.src,
                         targetName: pair.dst,
-                        deleteEmptySource: page.querySelector('#chkMergeDeleteSource').checked,
                         saveMappingRule: page.querySelector('#chkMergeSaveRule').checked
                     }),
                     contentType: 'application/json',
@@ -789,11 +732,9 @@
                 }).then(function (res) {
                     Dashboard.hideLoadingMsg();
                     var updatedCount = pick(res, 'updatedItemCount', 'UpdatedItemCount') || 0;
-                    var deletedSource = pick(res, 'deletedSourcePerson', 'DeletedSourcePerson');
                     var savedRule = pick(res, 'savedMappingRule', 'SavedMappingRule');
                     page.querySelector('#mergeStatus').textContent =
                         t('mergeDone', { count: updatedCount }) +
-                        (deletedSource ? t('mergeDeletedSource') : '') +
                         (savedRule ? t('mergeSavedRule') : '');
                     if (savedRule) loadConfig();
                 }, function (err) {

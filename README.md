@@ -1,35 +1,37 @@
-English | [简体中文](README_zh.md)
+[English](README_en.md) | 简体中文
 
 # Jellyfin.Plugin.PersonGuard
 
-A Jellyfin `10.11.x` plugin that protects `Person` metadata from cross-scraper overwrites, diagnoses and repairs existing name mismatches, and supports merging or remapping cast credits.
+Jellyfin 插件，用于防止并修复跨元数据刮削器导致的 `Person`（演职人员）名称被意外覆盖，同时提供演员批量合和重映射的功能。
 
-## Why PersonGuard?
+本插件目前仅支持 Jellyfin `10.11.x` 和 `12.0.x`，其他版本请自行编译，更新版本将随我使用 Jellyfin 的习惯更新，可能会非常不及时。
 
-In Jellyfin, `Person` entities are shared globally across all libraries, and person metadata scrapers cannot be configured per library. When different libraries rely on different metadata sources, two issues commonly occur:
+## 解决什么问题
 
-1. **Name / folder drift**: One metadata scraper can overwrite a person's display `Name` (for example, replacing an alias, localized name, or stage name with another name), while the metadata folder (`People/<Letter>/<OriginalName>`) still retains the original name.
-2. **Cast members disappearing from the UI**: Newly imported media items still reference the original name in their cast credits, but because the existing `Person` entity has been renamed, Jellyfin can no longer link those credits to a matching `Person` entity — causing the person to vanish from media detail pages even though their name is present in the metadata or `.nfo` file.
+在 Jellyfin 中，`Person` 是跨媒体库全局共享的，不支持按媒体库单独配置演员刮削器。当不同媒体库使用不同刮削源时，容易出现以下两个问题：
 
-PersonGuard solves both **prevention** (real-time guard + scheduled lock checks) and **recovery** (mismatch diagnostics, safe repair, and alias merging/remapping) purely through Jellyfin's official `ILibraryManager` API without directly modifying `jellyfin.db`.
+1. **名称与元数据目录错位**：某个刮削器把演员的显示名称改写成了另一个名字（例如别名、译名或艺名被覆盖），但元数据目录（`People/<首字母>/<原始名称>`）仍保留着最初的名称。
+2. **新媒体导入后界面不显示演员**：新入库的媒体在演职员表或 `.nfo` 中仍引用原始名称，但由于对应的演员实体已被改名占坑，Jellyfin 在库中找不到同名 `Person` 实体，导致媒体详情页完全不显示该演员。
 
-## Key Features
+## 核心功能
 
-1. **Real-Time Guard & Scheduled Audit**
-   - Subscribes to library add/update events through a bounded queue with striped per-item locks and pre-write reload.
-   - Protects people matching configured **Metadata Providers** or **Library Path Prefixes** (matched cleanly on folder boundaries; both lists are empty by default).
-   - Automatically restores overwritten display names to the original metadata folder name (or a custom restoration rule) and locks the `Name` field.
-2. **Mismatch Diagnostics & Safe Repair**
-   - Uses Jellyfin's `IFileSystem.GetValidFilename` to ignore harmless filesystem sanitization differences (e.g., trailing dots, quotes, trailing spaces).
-   - Batch repair only targets protected people by default, checks for duplicate name conflicts (`409 Conflict`), and also scans for unlinked cast names missing a `Person` entry.
-3. **Merge / Replace Person Credits**
-   - Reassigns media items from a source name to a target name, deduplicates existing entries, syncs local `.nfo` files, optionally deletes empty source entries, and saves persistent cast remap rules separately from entity restoration rules.
-4. **Bilingual Web UI**
-   - Auto-detects Chinese / English from browser settings with a manual toggle button in the plugin configuration page.
+1. **实时防护 + 定时巡检**
+   - 监听了 Jellyfin 中的元数据新增与更新事件。
+   - 支持按 **元数据来源** 或 **媒体库路径前缀**（按目录边界精确匹配）判定保护范围；默认两项均为空，可按需配置。
+   - 当受保护演员名称被改写时自动还原为原始目录名（或实体名称恢复规则），并且提供同时锁定 `Name` 字段以防止后续更改的功能。
+2. **存量错位诊断与安全修复**
+   - 结合 Jellyfin `IFileSystem.GetValidFilename` 排除末尾点号、引号等合法文件名清洗差异，识别已经存在的演员名称和目录错位。
+   - 批量修复默认仅作用于在保护范围中的演员，改名前会校验重名冲突并抛出错误。
+3. **演员合并 / 替换**
+   - 将源名称名下的媒体重映射到目标名称，自动去重并同步写回本地 `.nfo`，并提供了配置演员映射的功能，在影片入库时可自动替换其关联的演职员列表。
+4. **中英双语配置页**
+   - 根据浏览器语言自动切换中/英文界面，并支持右上角一键手动切换。（英文翻译，包括本文档的英文版本均使用大模型进行翻译，人工仅进行粗略校验，如有冲突以中文为准）
+5. **清理已无影片关联的演员**
+   无影片关联的演员将由 Jellyfin 内置的定时任务清理，本插件不再提供该功能。配置页清理开关已经隐藏，升级前已开启的设置将不会生效，配置页也不再显示“扫描未链接演职员”入口。
+   
+## 构建与测试
 
-## Build & Test
-
-Built against the `10.11.0` ABI for compatibility across Jellyfin `10.11.x`:
+插件以 Jellyfin `12.0.0` ABI 为目标，构建需要 .NET 10 SDK：
 
 ```bash
 dotnet restore Jellyfin.Plugin.PersonGuard.sln
@@ -37,30 +39,18 @@ dotnet build Jellyfin.Plugin.PersonGuard.sln -c Release --no-restore
 dotnet test Jellyfin.Plugin.PersonGuard.sln -c Release --no-build
 ```
 
-## Installation
+## 安装说明
 
-1. Back up your Jellyfin database (`jellyfin.db`) before running bulk repairs.
-2. Copy the Release build artifacts into your Jellyfin plugins directory:
-   - `Jellyfin.Plugin.PersonGuard/bin/Release/net9.0/Jellyfin.Plugin.PersonGuard.dll`
-   - `Jellyfin.Plugin.PersonGuard/bin/Release/net9.0/meta.json`
+1. 在安装和使用本插件前，务必先备份 Jellyfin 数据库（`jellyfin.db`），本插件不对任何数据损坏或丢失负责。
+2. 以管理员身份登录 Jellyfin，进入 **控制台 → 插件 → 存储库**，将以下链接添加到 **存储库 URL** 并保存：
 
-   Target path examples:
-   - **Docker / Linux**: `<jellyfin-config>/data/plugins/Jellyfin.Plugin.PersonGuard/`
-   - **Unraid**: `/mnt/user/appdata/jellyfin/data/plugins/Jellyfin.Plugin.PersonGuard/`
-   - **Windows**: `%LOCALAPPDATA%\jellyfin\plugins\Jellyfin.Plugin.PersonGuard\`
-3. Restart Jellyfin, then open **Dashboard → Plugins → PersonGuard** (`⋮ → Settings`).
-   - **Path prefixes**: Enter paths as seen **inside Jellyfin** (e.g., container paths like `/media/library-a/` rather than host paths).
-   - **Repository banner**: Manually installed plugins may show *"Error retrieving plugin details from repository"* on the plugin info card; this is expected because no remote plugin repository is configured and does not affect settings or functionality.
+   ```text
+   https://raw.githubusercontent.com/17795/jellyfin-plugin-personguard/main/manifest.json
+   ```
 
-## REST API (Requires Admin `X-Emby-Token`)
+3. 切换到插件的 **目录** 页，找到 **PersonGuard**，打开详情并点击 **安装**。
+4. 安装完成后重启 **Jellyfin 服务器**。进入 **控制台 → 插件 → 我的插件**，打开 **PersonGuard** 的设置，按需填写受保护的元数据来源或媒体库路径前缀并保存。
 
-- `GET /PersonGuard/Scan`: Scan for mismatched `Person` entries
-- `GET /PersonGuard/ScanUnlinked`: Scan media items for unlinked cast names
-- `POST /PersonGuard/Repair`: Repair a single `Person` (`200` repaired/no-change, `404` not found, `409` name conflict)
-- `POST /PersonGuard/RepairAll`: Batch repair (`includeUnprotected = false` by default, or pass `items` / `personIds`)
-- `GET /PersonGuard/MergePreview?sourceName=...&targetName=...`: Preview affected media items
-- `POST /PersonGuard/Merge`: Execute cast merge/replace and sync `.nfo`
+## 开源协议
 
-## License
-
-Licensed under the [GNU General Public License v3.0](LICENSE).
+本项目采用 [GNU General Public License v3.0 (GPL-3.0)](LICENSE) 协议开源。
