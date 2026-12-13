@@ -20,7 +20,7 @@ Jellyfin shares `Person` entries across all libraries and does not let you choos
    - Choose which people to protect by **metadata provider** or **library path prefix**. Prefixes match on directory boundaries, and both lists are empty by default.
    - If a protected person's name is overwritten, PersonGuard restores it using the original folder name or a configured name restoration rule. It can also lock the `Name` field to prevent further changes.
 2. **Find and repair existing name mismatches**
-   - Uses Jellyfin's `IFileSystem.GetValidFilename` to distinguish actual mismatches from expected filename changes, such as removing trailing periods or replacing quotation marks.
+   - Uses Jellyfin's person folder naming rules to recognize expected changes such as removing trailing periods, replacing quotation marks and shortening long names.
    - By default, bulk repair applies only to protected people. Before renaming a person, the plugin checks whether the target name is already in use and reports a conflict if it is.
 3. **Merge or replace cast credits**
    - Reassigns credits from the source name to the target name across affected media items, removes duplicate credits, and writes the changes back to local `.nfo` files. You can also configure name mappings to update credits automatically when a movie is imported.

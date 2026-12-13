@@ -10,7 +10,6 @@ using Jellyfin.Plugin.PersonGuard.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Entities;
-using MediaBrowser.Model.IO;
 using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.PersonGuard.Services;
@@ -25,7 +24,6 @@ public class PersonGuardEngine : IDisposable
     private static readonly TimeSpan ReentrancyCooldown = TimeSpan.FromSeconds(5);
 
     private readonly ILibraryManager _libraryManager;
-    private readonly IFileSystem _fileSystem;
     private readonly IPersonGuardConfigProvider _configProvider;
     private readonly ILogger<PersonGuardEngine> _logger;
     private readonly ConcurrentDictionary<Guid, DateTime> _recentlyUpdated = new();
@@ -39,12 +37,10 @@ public class PersonGuardEngine : IDisposable
     /// </summary>
     public PersonGuardEngine(
         ILibraryManager libraryManager,
-        IFileSystem fileSystem,
         IPersonGuardConfigProvider configProvider,
         ILogger<PersonGuardEngine> logger)
     {
         _libraryManager = libraryManager;
-        _fileSystem = fileSystem;
         _configProvider = configProvider;
         _logger = logger;
     }
@@ -226,7 +222,7 @@ public class PersonGuardEngine : IDisposable
 
             var isMismatch = ruleTarget != null
                 ? !string.Equals(normName, ruleTarget, StringComparison.Ordinal)
-                : PersonNameMatcher.IsSubstantialMismatch(person.Name, folderName, _fileSystem.GetValidFilename);
+                : PersonNameMatcher.IsSubstantialMismatch(person.Name, folderName);
 
             if (!isMismatch)
             {
@@ -786,7 +782,7 @@ public class PersonGuardEngine : IDisposable
         var normCurrent = currentName.Normalize(NormalizationForm.FormC);
 
         var nameChanged = ignoreSanitizationDifference
-            ? PersonNameMatcher.IsSubstantialMismatch(normCurrent, normTarget, _fileSystem.GetValidFilename)
+            ? PersonNameMatcher.IsSubstantialMismatch(currentName, normTarget)
             : !string.Equals(normCurrent, normTarget, StringComparison.Ordinal);
 
         if (nameChanged)
@@ -931,7 +927,7 @@ public class PersonGuardEngine : IDisposable
             return !string.Equals(normName, ruleTarget, StringComparison.Ordinal);
         }
 
-        return PersonNameMatcher.IsSubstantialMismatch(person.Name, folderName, _fileSystem.GetValidFilename);
+        return PersonNameMatcher.IsSubstantialMismatch(person.Name, folderName);
     }
 
     private static bool HasProtectedProvider(Person person, PluginConfiguration config)

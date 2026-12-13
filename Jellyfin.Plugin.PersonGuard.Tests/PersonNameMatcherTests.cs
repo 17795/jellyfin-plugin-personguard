@@ -1,9 +1,12 @@
+using System.Text;
 using Jellyfin.Plugin.PersonGuard.Configuration;
 using Jellyfin.Plugin.PersonGuard.Services;
+using MediaBrowser.Controller.Entities;
 using Xunit;
 
 namespace Jellyfin.Plugin.PersonGuard.Tests;
 
+[Collection(JellyfinFileSystemCollection.Name)]
 public class PersonNameMatcherTests
 {
     [Theory]
@@ -21,6 +24,16 @@ public class PersonNameMatcherTests
     {
         var result = PersonNameMatcher.IsSubstantialMismatch(personName, folderName);
         Assert.Equal(expectedMismatch, result);
+    }
+
+    [Fact]
+    public void IsSubstantialMismatch_AcceptsJellyfinFolderForLongDecomposedName()
+    {
+        var personName = string.Concat(Enumerable.Repeat("e\u0301", 100));
+        var folderName = BaseItem.GetItemByNameFolderName(personName);
+
+        Assert.NotEqual(personName, folderName);
+        Assert.False(PersonNameMatcher.IsSubstantialMismatch(personName, folderName.Normalize(NormalizationForm.FormC)));
     }
 
     [Theory]
