@@ -41,6 +41,8 @@ jobs:
 
       - name: Package plugin
         run: |
+          PLUGIN_OUTPUT="$(dotnet msbuild "$PLUGIN_PROJECT" -getProperty:TargetDir -property:Configuration=Release)"
+          export PLUGIN_OUTPUT
           python3 - <<'PY'
           import json
           import os
@@ -49,7 +51,7 @@ jobs:
 
           plugin = os.environ["PLUGIN_PROJECT"]
           tag = os.environ["TAG"]
-          output = Path(plugin) / "bin" / "Release" / "net10.0"
+          output = Path(os.environ["PLUGIN_OUTPUT"])
           metadata = json.loads((output / "meta.json").read_text(encoding="utf-8"))
           metadata["version"] = os.environ["PLUGIN_VERSION"]
 
@@ -58,6 +60,7 @@ jobs:
               archive.write(output / dll, dll)
               archive.writestr("meta.json", json.dumps(metadata, indent=2, ensure_ascii=False) + "\n")
           PY
+          md5sum "$PLUGIN_PROJECT-$TAG.zip" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Publish GitHub pre-release
         env:
