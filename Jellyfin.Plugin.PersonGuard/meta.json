@@ -6,6 +6,6 @@
   "owner": "Tibbar",
   "category": "Metadata",
   "version": "1.0.0.0",
-  "targetAbi": "10.11.0.0",
-  "changelog": "Initial release: auto-protection service, scheduled task, mismatch scan/repair, and actor merge/remap."
+  "targetAbi": "12.0.0.0",
+  "changelog": "Targets Jellyfin 12.x. PersonGuard no longer deletes people without linked media; use Jellyfin's built-in scheduled task instead."
 }

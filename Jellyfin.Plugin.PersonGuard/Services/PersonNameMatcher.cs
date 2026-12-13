@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using Jellyfin.Plugin.PersonGuard.Configuration;
+using MediaBrowser.Controller.Entities;
 
 namespace Jellyfin.Plugin.PersonGuard.Services;
 
@@ -12,43 +13,6 @@ namespace Jellyfin.Plugin.PersonGuard.Services;
 /// </summary>
 public static class PersonNameMatcher
 {
-    private static readonly HashSet<char> InvalidFileNameChars =
-    [
-        '<', '>', ':', '"', '/', '\\', '|', '?', '*'
-    ];
-
-    /// <summary>
-    /// Normalizes a Person name using Jellyfin's GetValidFilename rules so that
-    /// filesystem-sanitized folder names (e.g. trailing dots, quotes, or trailing spaces)
-    /// are not flagged as mismatches.
-    /// </summary>
-    /// <param name="name">The Person.Name value.</param>
-    /// <returns>The sanitized folder-equivalent name.</returns>
-    public static string NormalizeToFolderName(string? name)
-    {
-        if (string.IsNullOrEmpty(name))
-        {
-            return string.Empty;
-        }
-
-        var normalized = name.Normalize(NormalizationForm.FormC);
-        var sb = new StringBuilder(normalized.Length);
-
-        foreach (var ch in normalized)
-        {
-            if (ch < 32 || InvalidFileNameChars.Contains(ch))
-            {
-                sb.Append(' ');
-            }
-            else
-            {
-                sb.Append(ch);
-            }
-        }
-
-        return sb.ToString().TrimStart(' ').TrimEnd('.', ' ');
-    }
-
     /// <summary>
     /// Extracts the last directory segment from a Person's metadata path.
     /// </summary>
@@ -77,12 +41,10 @@ public static class PersonNameMatcher
     /// </summary>
     /// <param name="personName">Current Person.Name.</param>
     /// <param name="folderName">Extracted folder name from Person.Path.</param>
-    /// <param name="validFilenameFunc">Optional runtime filename sanitizer (e.g. IFileSystem.GetValidFilename).</param>
     /// <returns>True if there is a substantial mismatch; false if equal or only filesystem-sanitized.</returns>
     public static bool IsSubstantialMismatch(
         string? personName,
-        string? folderName,
-        Func<string, string>? validFilenameFunc = null)
+        string? folderName)
     {
         if (string.IsNullOrWhiteSpace(personName) || string.IsNullOrWhiteSpace(folderName))
         {
@@ -97,9 +59,8 @@ public static class PersonNameMatcher
             return false;
         }
 
-        var sanitizedName = validFilenameFunc != null
-            ? validFilenameFunc(normName).Normalize(NormalizationForm.FormC).TrimStart(' ').TrimEnd('.', ' ')
-            : NormalizeToFolderName(normName);
+        // Jellyfin hashes the original spelling for long names, so normalize after generating the folder name.
+        var sanitizedName = BaseItem.GetItemByNameFolderName(personName).Normalize(NormalizationForm.FormC);
         return !string.Equals(sanitizedName, normFolder, StringComparison.Ordinal);
     }
 

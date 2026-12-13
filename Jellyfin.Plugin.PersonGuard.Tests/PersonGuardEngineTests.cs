@@ -7,11 +7,12 @@ using Jellyfin.Data.Enums;
 using Jellyfin.Plugin.PersonGuard.Api;
 using Jellyfin.Plugin.PersonGuard.Configuration;
 using Jellyfin.Plugin.PersonGuard.Services;
+using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Entities;
-using MediaBrowser.Model.IO;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
@@ -19,6 +20,7 @@ using Xunit;
 
 namespace Jellyfin.Plugin.PersonGuard.Tests;
 
+[Collection(JellyfinFileSystemCollection.Name)]
 public class PersonGuardEngineTests
 {
     private sealed class FakeConfigProvider : IPersonGuardConfigProvider
@@ -60,9 +62,8 @@ public class PersonGuardEngineTests
 
         public TestablePersonGuardEngine(
             ILibraryManager libraryManager,
-            IFileSystem fileSystem,
             IPersonGuardConfigProvider configProvider)
-            : base(libraryManager, fileSystem, configProvider, NullLogger<PersonGuardEngine>.Instance)
+            : base(libraryManager, configProvider, NullLogger<PersonGuardEngine>.Instance)
         {
         }
 
@@ -71,14 +72,6 @@ public class PersonGuardEngineTests
             SavedRepositoryItemIds.Add(item.Id);
             return Task.CompletedTask;
         }
-    }
-
-    private static Mock<IFileSystem> CreateFileSystemMock()
-    {
-        var fs = new Mock<IFileSystem>();
-        fs.Setup(f => f.GetValidFilename(It.IsAny<string>()))
-            .Returns((string s) => PersonNameMatcher.NormalizeToFolderName(s));
-        return fs;
     }
 
     [Fact]
@@ -103,14 +96,27 @@ public class PersonGuardEngineTests
 
         var configProvider = new FakeConfigProvider();
         configProvider.Config.ProtectedProviders = ["ProviderA"];
-        var engine = new TestablePersonGuardEngine(lib.Object, CreateFileSystemMock().Object, configProvider);
+        var engine = new TestablePersonGuardEngine(lib.Object, configProvider);
 
         await engine.HandlePersonEventByIdAsync(personId, CancellationToken.None);
 
         Assert.Equal("Original Name", person.Name);
         Assert.Contains(MetadataField.Name, person.LockedFields);
         Assert.Null(person.ForcedSortName);
-        Assert.Equal("Original Name", person.SortName);
+
+        var previousConfigurationManager = BaseItem.ConfigurationManager;
+        var configurationManager = new Mock<IServerConfigurationManager>();
+        configurationManager.SetupGet(manager => manager.Configuration).Returns(new ServerConfiguration());
+        try
+        {
+            BaseItem.ConfigurationManager = configurationManager.Object;
+            Assert.Equal("Original Name", person.SortName);
+        }
+        finally
+        {
+            BaseItem.ConfigurationManager = previousConfigurationManager;
+        }
+
         lib.Verify(l => l.UpdateItemAsync(person, null!, ItemUpdateType.MetadataEdit, It.IsAny<CancellationToken>()), Times.Once);
 
         // Repeat call during cooldown & after state already matches remains idempotent
@@ -144,7 +150,7 @@ public class PersonGuardEngineTests
         var configProvider = new FakeConfigProvider();
         configProvider.Config.ProtectedPathPrefixes = ["/data/library-a"];
 
-        var engine = new TestablePersonGuardEngine(lib.Object, CreateFileSystemMock().Object, configProvider);
+        var engine = new TestablePersonGuardEngine(lib.Object, configProvider);
         await engine.HandlePersonEventByIdAsync(personId, CancellationToken.None);
 
         Assert.Equal("Some Backup Actor", person.Name);
@@ -185,7 +191,7 @@ public class PersonGuardEngineTests
         lib.Setup(l => l.UpdateItemAsync(It.IsAny<BaseItem>(), null!, ItemUpdateType.MetadataEdit, It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
 
-        var engine = new TestablePersonGuardEngine(lib.Object, CreateFileSystemMock().Object, new FakeConfigProvider());
+        var engine = new TestablePersonGuardEngine(lib.Object, new FakeConfigProvider());
 
         // 1. Explicit punctuation restoration should NOT be blocked by IsSubstantialMismatch
         var res1 = await engine.RepairPersonAsync(punctId, "Person A Jr.", CancellationToken.None);
@@ -241,7 +247,7 @@ public class PersonGuardEngineTests
 
         var configProvider = new FakeConfigProvider();
         configProvider.Config.ProtectedProviders = ["ProviderA"];
-        var engine = new TestablePersonGuardEngine(lib.Object, CreateFileSystemMock().Object, configProvider);
+        var engine = new TestablePersonGuardEngine(lib.Object, configProvider);
 
         var protectedOnlyResult = await engine.RepairAllAsync(includeUnprotected: false);
         Assert.Equal(1, protectedOnlyResult.RepairedCount);
@@ -312,15 +318,18 @@ public class PersonGuardEngineTests
 
         var configProvider = new FakeConfigProvider();
         configProvider.Config.ProtectedProviders = ["ProviderA"];
-        var engine = new TestablePersonGuardEngine(lib.Object, CreateFileSystemMock().Object, configProvider);
+        var engine = new TestablePersonGuardEngine(lib.Object, configProvider);
 
         var mergeResult = await engine.ExecuteMergeAsync(
             "元名前（別名）",
             "元名前",
-            deleteEmptySource: false,
+            deleteEmptySource: true,
             saveMappingRule: true,
             CancellationToken.None);
 
+        Assert.False(mergeResult.DeletedSourcePerson);
+        lib.Verify(l => l.GetItemList(It.Is<InternalItemsQuery>(q => q.Name == sourcePerson.Name)), Times.Never);
+        lib.Verify(l => l.DeleteItem(It.IsAny<BaseItem>(), It.IsAny<DeleteOptions>(), It.IsAny<bool>()), Times.Never);
         Assert.Equal(1, mergeResult.UpdatedItemCount);
         Assert.True(mergeResult.SavedMappingRule);
         Assert.Contains(movie.Id, engine.SavedRepositoryItemIds);
@@ -372,7 +381,7 @@ public class PersonGuardEngineTests
         configProvider.Config.MergeRemapRules.Add(new PersonMappingRule { SourceName = "oldalias", TargetName = "TargetActor" });
         configProvider.Config.MergeRemapRules.Add(new PersonMappingRule { SourceName = "Self", TargetName = "Self" });
 
-        var engine = new TestablePersonGuardEngine(lib.Object, CreateFileSystemMock().Object, configProvider);
+        var engine = new TestablePersonGuardEngine(lib.Object, configProvider);
 
         var untouchedChanged = await engine.RemapItemPeopleAsync(untouchedMovie, CancellationToken.None);
         Assert.False(untouchedChanged);
@@ -390,7 +399,7 @@ public class PersonGuardEngineTests
     public async Task ExecuteMergeAsync_RejectsSelfLoop()
     {
         var lib = new Mock<ILibraryManager>();
-        var engine = new TestablePersonGuardEngine(lib.Object, CreateFileSystemMock().Object, new FakeConfigProvider());
+        var engine = new TestablePersonGuardEngine(lib.Object, new FakeConfigProvider());
 
         await Assert.ThrowsAsync<ArgumentException>(() =>
             engine.ExecuteMergeAsync("Actor A", "actor a", false, false, CancellationToken.None));
@@ -430,7 +439,7 @@ public class PersonGuardEngineTests
         var configProvider = new FakeConfigProvider();
         configProvider.Config.ProtectedProviders = ["ProviderA"];
         configProvider.Config.ProtectedPathPrefixes = ["/data/library-a/"];
-        var engine = new TestablePersonGuardEngine(lib.Object, CreateFileSystemMock().Object, configProvider);
+        var engine = new TestablePersonGuardEngine(lib.Object, configProvider);
 
         var mismatches = engine.ScanMismatches();
         Assert.Single(mismatches);
@@ -484,7 +493,7 @@ public class PersonGuardEngineTests
 
         var configProvider = new FakeConfigProvider();
         configProvider.Config.ProtectedPathPrefixes = ["/data/library-a/"];
-        var engine = new TestablePersonGuardEngine(lib.Object, CreateFileSystemMock().Object, configProvider);
+        var engine = new TestablePersonGuardEngine(lib.Object, configProvider);
 
         var updated = await engine.RunScheduledGuardAsync(new Progress<double>(), CancellationToken.None);
 
@@ -518,7 +527,7 @@ public class PersonGuardEngineTests
         var configProvider = new FakeConfigProvider();
         configProvider.Config.MergeRemapRules.Add(new PersonMappingRule { SourceName = "OldAlias", TargetName = "TargetActor" });
 
-        var engine = new TestablePersonGuardEngine(lib.Object, CreateFileSystemMock().Object, configProvider);
+        var engine = new TestablePersonGuardEngine(lib.Object, configProvider);
         var changed = await engine.RemapItemPeopleAsync(movie, CancellationToken.None);
 
         Assert.True(changed);
@@ -549,7 +558,7 @@ public class PersonGuardEngineTests
         lib.Setup(l => l.UpdateItemAsync(person, null!, ItemUpdateType.MetadataEdit, It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
 
-        var engine = new TestablePersonGuardEngine(lib.Object, CreateFileSystemMock().Object, new FakeConfigProvider());
+        var engine = new TestablePersonGuardEngine(lib.Object, new FakeConfigProvider());
         var result = await engine.RepairAllAsync(
             includeUnprotected: true,
             items: [new RepairTargetItem { PersonId = personId, TargetName = "User Edited Name" }]);
@@ -571,7 +580,7 @@ public class PersonGuardEngineTests
         lib.Setup(l => l.GetItemList(It.Is<InternalItemsQuery>(q => q.Name == "SharedName")))
             .Returns([selfPerson, otherPerson]);
 
-        var engine = new TestablePersonGuardEngine(lib.Object, CreateFileSystemMock().Object, new FakeConfigProvider());
+        var engine = new TestablePersonGuardEngine(lib.Object, new FakeConfigProvider());
         var result = await engine.RepairPersonAsync(selfId, "SharedName", CancellationToken.None);
 
         Assert.False(result.Repaired);
@@ -608,7 +617,7 @@ public class PersonGuardEngineTests
 
         var configProvider = new FakeConfigProvider();
         configProvider.Config.ProtectedPathPrefixes = ["/data/library-a/"];
-        var engine = new TestablePersonGuardEngine(lib.Object, CreateFileSystemMock().Object, configProvider);
+        var engine = new TestablePersonGuardEngine(lib.Object, configProvider);
         var updated = await engine.RunScheduledGuardAsync(new Progress<double>(), CancellationToken.None);
 
         Assert.Equal(1, updated);
@@ -621,11 +630,18 @@ public class PersonGuardEngineTests
         var config = new PluginConfiguration();
         Assert.Empty(config.ProtectedProviders);
         Assert.Empty(config.ProtectedPathPrefixes);
-        Assert.True(config.DeleteEmptyRemappedSources);
+    }
+
+    private static FakeConfigProvider LoadLegacyCleanupConfig()
+    {
+        const string xml = "<PluginConfiguration><DeleteEmptyRemappedSources>true</DeleteEmptyRemappedSources></PluginConfiguration>";
+        using var reader = new System.IO.StringReader(xml);
+        var serializer = new System.Xml.Serialization.XmlSerializer(typeof(PluginConfiguration));
+        return new FakeConfigProvider { Config = (PluginConfiguration)serializer.Deserialize(reader)! };
     }
 
     [Fact]
-    public async Task RemapItemPeopleAsync_DeletesEmptySourcePerson_WhenEnabled()
+    public async Task RemapItemPeopleAsync_KeepsEmptySourcePerson_WithLegacyCleanupEnabled()
     {
         var movie = new Movie { Id = Guid.NewGuid(), Name = "New Import" };
         var emptySourcePerson = new Person { Id = Guid.NewGuid(), Name = "OldAlias", Path = "/metadata/People/O/OldAlias" };
@@ -643,82 +659,10 @@ public class PersonGuardEngineTests
         lib.Setup(l => l.GetItemList(It.Is<InternalItemsQuery>(q => q.Person == "OldAlias")))
             .Returns([]);
 
-        var configProvider = new FakeConfigProvider();
-        configProvider.Config.AutoRemapOnImport = true;
-        configProvider.Config.DeleteEmptyRemappedSources = true;
+        var configProvider = LoadLegacyCleanupConfig();
         configProvider.Config.MergeRemapRules.Add(new PersonMappingRule { SourceName = "OldAlias", TargetName = "CanonicalName" });
 
-        var engine = new TestablePersonGuardEngine(lib.Object, CreateFileSystemMock().Object, configProvider);
-        var changed = await engine.RemapItemPeopleAsync(movie, CancellationToken.None);
-
-        Assert.True(changed);
-        lib.Verify(l => l.DeleteItem(emptySourcePerson, It.Is<DeleteOptions>(o => !o.DeleteFileLocation), false), Times.Once);
-    }
-
-    [Fact]
-    public async Task RemapItemPeopleAsync_KeepsSourcePerson_WhenDisabledOrStillReferenced()
-    {
-        var movie = new Movie { Id = Guid.NewGuid(), Name = "New Import" };
-        var movie2 = new Movie { Id = Guid.NewGuid(), Name = "New Import 2" };
-        var otherMovie = new Movie { Id = Guid.NewGuid(), Name = "Other Movie" };
-        var sourcePerson = new Person { Id = Guid.NewGuid(), Name = "OldAlias", Path = "/metadata/People/O/OldAlias" };
-
-        var lib = new Mock<ILibraryManager>();
-        lib.Setup(l => l.GetItemById(movie.Id)).Returns(movie);
-        lib.Setup(l => l.GetItemById(movie2.Id)).Returns(movie2);
-        lib.Setup(l => l.GetItemById(sourcePerson.Id)).Returns(sourcePerson);
-        lib.Setup(l => l.GetPeople(movie)).Returns([new PersonInfo { Name = "OldAlias", Type = PersonKind.Actor }]);
-        lib.Setup(l => l.GetPeople(movie2)).Returns([new PersonInfo { Name = "OldAlias", Type = PersonKind.Actor }]);
-        lib.Setup(l => l.UpdatePeopleAsync(It.IsAny<BaseItem>(), It.IsAny<IReadOnlyList<PersonInfo>>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
-        lib.Setup(l => l.GetItemList(It.Is<InternalItemsQuery>(q => q.Name == "OldAlias")))
-            .Returns([sourcePerson]);
-        lib.Setup(l => l.GetItemList(It.Is<InternalItemsQuery>(q => q.PersonIds.Contains(sourcePerson.Id))))
-            .Returns([]);
-        lib.Setup(l => l.GetItemList(It.Is<InternalItemsQuery>(q => q.Person == "OldAlias")))
-            .Returns([otherMovie]);
-
-        var configProvider = new FakeConfigProvider();
-        configProvider.Config.AutoRemapOnImport = true;
-        configProvider.Config.DeleteEmptyRemappedSources = false;
-        configProvider.Config.MergeRemapRules.Add(new PersonMappingRule { SourceName = "OldAlias", TargetName = "CanonicalName" });
-
-        var engine = new TestablePersonGuardEngine(lib.Object, CreateFileSystemMock().Object, configProvider);
-        var changed1 = await engine.RemapItemPeopleAsync(movie, CancellationToken.None);
-        Assert.True(changed1);
-        lib.Verify(l => l.DeleteItem(It.IsAny<BaseItem>(), It.IsAny<DeleteOptions>(), It.IsAny<bool>()), Times.Never);
-
-        // Distinct movie2 avoids cooldown; still-referenced sourcePerson must NOT be deleted
-        configProvider.Config.DeleteEmptyRemappedSources = true;
-        var changed2 = await engine.RemapItemPeopleAsync(movie2, CancellationToken.None);
-        Assert.True(changed2);
-        lib.Verify(l => l.GetItemList(It.Is<InternalItemsQuery>(q => q.Person == "OldAlias")), Times.Once);
-        lib.Verify(l => l.DeleteItem(It.IsAny<BaseItem>(), It.IsAny<DeleteOptions>(), It.IsAny<bool>()), Times.Never);
-    }
-
-    [Fact]
-    public async Task RemapItemPeopleAsync_SkipsDeletingSource_WhenItIsTargetOfAnotherRule()
-    {
-        var movie = new Movie { Id = Guid.NewGuid(), Name = "Chain Movie" };
-        var personB = new Person { Id = Guid.NewGuid(), Name = "B", Path = "/metadata/People/B/B" };
-
-        var lib = new Mock<ILibraryManager>();
-        lib.Setup(l => l.GetItemById(movie.Id)).Returns(movie);
-        lib.Setup(l => l.GetItemById(personB.Id)).Returns(personB);
-        lib.Setup(l => l.GetPeople(movie)).Returns([new PersonInfo { Name = "B", Type = PersonKind.Actor }]);
-        lib.Setup(l => l.UpdatePeopleAsync(movie, It.IsAny<IReadOnlyList<PersonInfo>>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
-        lib.Setup(l => l.GetItemList(It.Is<InternalItemsQuery>(q => q.Name == "B"))).Returns([personB]);
-        lib.Setup(l => l.GetItemList(It.Is<InternalItemsQuery>(q => q.PersonIds.Contains(personB.Id)))).Returns([]);
-        lib.Setup(l => l.GetItemList(It.Is<InternalItemsQuery>(q => q.Person == "B"))).Returns([]);
-
-        var configProvider = new FakeConfigProvider();
-        configProvider.Config.AutoRemapOnImport = true;
-        configProvider.Config.DeleteEmptyRemappedSources = true;
-        configProvider.Config.MergeRemapRules.Add(new PersonMappingRule { SourceName = "A", TargetName = "B" });
-        configProvider.Config.MergeRemapRules.Add(new PersonMappingRule { SourceName = "B", TargetName = "C" });
-
-        var engine = new TestablePersonGuardEngine(lib.Object, CreateFileSystemMock().Object, configProvider);
+        var engine = new TestablePersonGuardEngine(lib.Object, configProvider);
         var changed = await engine.RemapItemPeopleAsync(movie, CancellationToken.None);
 
         Assert.True(changed);
@@ -726,7 +670,7 @@ public class PersonGuardEngineTests
     }
 
     [Fact]
-    public async Task RunScheduledGuardAsync_DeletesEmptyMergeRuleSourcePersons_OnlyForConfiguredRules()
+    public async Task RunScheduledGuardAsync_KeepsSourcePersons_WithLegacyCleanupEnabled()
     {
         var emptyAlias = new Person { Id = Guid.NewGuid(), Name = "EmptyAlias", Path = "/metadata/People/E/EmptyAlias" };
         var busyAlias = new Person { Id = Guid.NewGuid(), Name = "BusyAlias", Path = "/metadata/People/B/BusyAlias" };
@@ -745,18 +689,15 @@ public class PersonGuardEngineTests
         lib.Setup(l => l.GetItemList(It.Is<InternalItemsQuery>(q => q.Person == "EmptyAlias"))).Returns([]);
         lib.Setup(l => l.GetItemList(It.Is<InternalItemsQuery>(q => q.PersonIds.Contains(busyAlias.Id)))).Returns([busyMovie]);
 
-        var configProvider = new FakeConfigProvider();
-        configProvider.Config.AutoRemapOnImport = true;
-        configProvider.Config.DeleteEmptyRemappedSources = true;
+        var configProvider = LoadLegacyCleanupConfig();
         configProvider.Config.MergeRemapRules.Add(new PersonMappingRule { SourceName = "EmptyAlias", TargetName = "Target1" });
         configProvider.Config.MergeRemapRules.Add(new PersonMappingRule { SourceName = "BusyAlias", TargetName = "Target2" });
 
-        var engine = new TestablePersonGuardEngine(lib.Object, CreateFileSystemMock().Object, configProvider);
+        var engine = new TestablePersonGuardEngine(lib.Object, configProvider);
         await engine.RunScheduledGuardAsync(new Progress<double>(), CancellationToken.None);
 
-        lib.Verify(l => l.DeleteItem(emptyAlias, It.Is<DeleteOptions>(o => !o.DeleteFileLocation), false), Times.Once);
-        lib.Verify(l => l.DeleteItem(busyAlias, It.IsAny<DeleteOptions>(), It.IsAny<bool>()), Times.Never);
-        lib.Verify(l => l.DeleteItem(unrelatedEmpty, It.IsAny<DeleteOptions>(), It.IsAny<bool>()), Times.Never);
+        Assert.Equal(0, configProvider.MergeSnapshotCalls);
+        lib.Verify(l => l.DeleteItem(It.IsAny<BaseItem>(), It.IsAny<DeleteOptions>(), It.IsAny<bool>()), Times.Never);
     }
 
     [Fact]
@@ -768,7 +709,6 @@ public class PersonGuardEngineTests
 
         var engine = new TestablePersonGuardEngine(
             new Mock<ILibraryManager>().Object,
-            CreateFileSystemMock().Object,
             configProvider);
 
         Assert.True(engine.ShouldHandleMediaRemapEvents());
@@ -780,7 +720,6 @@ public class PersonGuardEngineTests
     {
         var engine = new TestablePersonGuardEngine(
             new Mock<ILibraryManager>().Object,
-            CreateFileSystemMock().Object,
             new FakeConfigProvider());
         var controller = new PersonGuardController(engine);
 

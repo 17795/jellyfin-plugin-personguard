@@ -40,11 +40,6 @@ public class PluginConfiguration : BasePluginConfiguration
     public bool AutoRemapOnImport { get; set; } = true;
 
     /// <summary>
-    /// Gets or sets a value indicating whether empty source Person entities matched by MergeRemapRules should be deleted after auto-remapping.
-    /// </summary>
-    public bool DeleteEmptyRemappedSources { get; set; } = true;
-
-    /// <summary>
     /// Gets or sets the provider IDs that mark a Person as protected.
     /// </summary>
     public string[] ProtectedProviders { get; set; } = [];
